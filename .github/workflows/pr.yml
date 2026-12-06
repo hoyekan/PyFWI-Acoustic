@@ -1,0 +1,79 @@
+name: Python package CI
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main, dev]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+env:
+  MPLBACKEND: Agg
+  PYTHONUTF8: "1"
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-15, windows-2025]
+        python-version: ['3.10', '3.11', '3.12', '3.13', '3.14']
+        exclude:
+          # setup-python does not provide Python 3.10 for Apple Silicon.
+          - os: macos-15
+            python-version: '3.10'
+        include:
+          - os: macos-15-intel
+            python-version: '3.10'
+          # These older interpreters have builds for Ubuntu 24.04.
+          - os: ubuntu-24.04
+            python-version: '3.8'
+          - os: ubuntu-24.04
+            python-version: '3.9'
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v7
+        with:
+          python-version: ${{ matrix.python-version }}
+      - name: Install CPU OpenCL
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y ocl-icd-opencl-dev pocl-opencl-icd
+      - name: Install package and test tools
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install ".[matlab]" pytest ruff build twine
+      - name: Install independent CPU autograd reference
+        if: runner.os == 'Linux'
+        run: python -m pip install torch --index-url https://download.pytorch.org/whl/cpu
+      - name: Static checks
+        run: |
+          python -m ruff check pyfwi_acoustic tests tools docs/conf.py --select F,E9
+          python tools/check_sources.py
+      - name: Build distributions
+        run: |
+          python -m pip check
+          python -m build
+          python -m twine check --strict dist/*
+      - name: Test with required CPU OpenCL
+        if: runner.os == 'Linux'
+        run: python -m pytest --strict-config --strict-markers --require-opencl -q
+      - name: Test with available OpenCL devices
+        if: runner.os != 'Linux'
+        run: python -m pytest --strict-config --strict-markers -q -ra
+  documentation:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.12'
+      - run: python -m pip install . -r docs/requirements.txt
+      - run: python -m sphinx -W -b html docs build/docs

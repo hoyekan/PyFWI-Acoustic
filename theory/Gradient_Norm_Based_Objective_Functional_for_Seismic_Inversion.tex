@@ -1,0 +1,878 @@
+\documentclass[12pt]{article}
+\usepackage{amsmath, amssymb, amsthm}
+\usepackage{graphicx}
+\usepackage{geometry}
+\usepackage{bm}
+\usepackage{parskip}
+\usepackage{xcolor}
+\usepackage{booktabs}
+\usepackage{fancyhdr}
+\setlength{\headheight}{15pt}
+\usepackage{physics}
+\usepackage{algorithm}
+\usepackage{algpseudocode}
+\usepackage{float} % for the [H] float specifier
+\usepackage{hyperref} % for clickable references
+\usepackage{cleveref} % for smart referencing
+\usepackage{array} % for better table formatting
+\geometry{a4paper, margin=1in}
+
+% Define custom commands
+\renewcommand{\grad}{\nabla}
+\renewcommand{\norm}[1]{\left\| #1 \right\|}
+\newcommand{\inner}[2]{\left\langle #1, #2 \right\rangle}
+\newcommand{\pder}[2]{\frac{\partial #1}{\partial #2}}
+\newcommand{\dder}[2]{\frac{d #1}{d #2}}
+\newcommand{\mc}{\mathcal}
+\newcommand{\mb}{\mathbf}
+\newcommand{\mbb}{\mathbb}
+
+% \hypersetup{
+%     colorlinks=true,
+%     linkcolor=blue,
+%     filecolor=magenta,
+%     urlcolor=cyan,
+% }
+
+
+\pagestyle{fancy}
+\fancyhf{}
+\rhead{Gradient-Norm-Based Objective Functional for Seismic Inversion}
+\cfoot{\thepage}
+
+\title{\textbf{Gradient-Norm-Based Objective Functional for Seismic Inversion}}
+\author{OYEKAN, Hammed A.}
+\date{}
+
+\setlength{\emergencystretch}{3em}
+\begin{document}
+
+\maketitle
+
+\tableofcontents
+
+\begin{abstract}
+This document provides a complete derivation of a proposed full waveform inversion (FWI) method that minimizes the norm of the conventional FWI gradient instead of the data misfit directly. The method employs the adjoint state method twice: first to \textbf{compute the conventional FWI gradient}, and second to \textbf{compute the gradient of the new objective function}. Theoretical framework, step-by-step mathematical derivation, and implementation details for 2D acoustic FWI are presented.
+\end{abstract}
+
+\section{Introduction}
+
+\subsection{Motivation}
+Conventional FWI minimizes the data misfit $J(\mb{m})$ subject to wave equation constraints. However, $J(\mb{m})$ often suffers from local minima due to cycle-skipping, especially with limited frequency content or poor initial models.
+
+The proposed approach introduces a proposed objective function $\Phi(\mb{m}) = \frac{1}{2}\|\grad_{\mb{m}} J(\mb{m})\|^2$, which minimizes the \textbf{\underline{norm of the FWI gradient}}. This changes the optimization landscape and may provide better convergence properties, particularly in ill-posed regions with poor seismic illumination.
+
+\subsection{Key Idea}
+Instead of directly minimizing the data misfit:
+\[
+\min_{\mb{m}} J(\mb{m}) = \frac{1}{2}\|P\mb{u}(\mb{m}) - \mb{d}\|^2
+\]
+we propose to minimize:
+\[
+\min_{\mb{m}} \Phi(\mb{m}) = \frac{1}{2}\|\grad_{\mb{m}} J(\mb{m})\|^2
+\]
+where $\grad_{\mb{m}} J(\mb{m})$ is the conventional FWI gradient computed via the adjoint state method. We emphasize that \( \Phi(m) \) is a new objective functional, distinct from the conventional FWI objective \( J(m) \), as it depends on the spatial norm of the FWI gradient rather than on data residuals.
+
+
+\subsection{Notation}
+
+% ========== NOTATION TABLE ==========
+\label{sec:notation}
+\begin{table}[H]
+\centering
+\caption{Mathematical notation used in this report.\protect\footnotemark}
+\label{tab:notation}
+\begin{tabular}{>{\raggedright\arraybackslash}p{0.26\textwidth} >{\raggedright\arraybackslash}p{0.65\textwidth}}
+\toprule
+\textbf{Symbol} & \textbf{Description} \\
+\midrule
+$\mathbf{x} = (x,z)$ & Spatial coordinates \\
+$t \in [0,T]$ & Time coordinate \\
+$m(\mathbf{x})$ & Model parameter (slowness squared $1/c^2(\mathbf{x})$) \\
+$u(\mathbf{x},t)$ & Forward pressure wavefield \\
+$\lambda(\mathbf{x},t)$ & Conventional adjoint wavefield \\
+$\eta(\mathbf{x},t)$ & Meta-adjoint wavefield for $u$ \\
+$\mu(\mathbf{x},t)$ & Meta-adjoint wavefield for $\lambda$ \\
+$g(\mathbf{x}) = \nabla_m J(\mathbf{x})$ & Conventional FWI gradient \\
+$\Phi(m) = \frac{1}{2}\|g(m)\|^2$ & Proposed new objective function \\
+$J(m)$ & Conventional FWI data misfit \\
+$H(m) = \nabla_m^2 J(m)$ & Hessian of conventional FWI \\
+$P$ & Linear observation operator (extracts data at receivers) \\
+$\mathbf{d}(\mathbf{x}_r,t)$ & Observed seismic data \\
+$F(u,m)=0$ & Forward wave equation constraint \\
+$A(u,\lambda,m)=0$ & Adjoint equation constraint \\
+$\langle a,b \rangle$ & Space-time inner product: $\displaystyle\int_0^T\int_\Omega a \, b \, d\mathbf{x}dt$ \\
+$\langle a,b \rangle_\Omega$ & Spatial inner product: $\displaystyle\int_\Omega a \, b \, d\mathbf{x}$ \\
+$\delta$ & Functional (Fréchet) derivative \\
+$\partial_t^2 u$ or $\ddot{u}$ & Second time derivative of $u$ \\
+$\nabla_m$ & Gradient with respect to model parameters \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\footnotetext{\textbf{In the continuous derivations, \(\delta\) denotes variations and functional-derivative densities, and \(D\) denotes Fréchet derivatives of operators. Partial derivatives also appear for finite-dimensional vector components in the matrix formulation.}}
+
+$\eta$ and $\mu$ are called "\textbf{\underline{meta-adjoint}}" fields because they arise from the adjointization of the adjoint-state method itself.
+
+\section{Mathematical Framework}
+
+\subsection{Problem Setup for 2D Acoustic FWI}
+
+Consider the 2D acoustic wave equation with constant density:
+\begin{equation}
+\label{eq:wave_eq}
+\frac{1}{c^2(\mb{x})}\frac{\partial^2 u(\mb{x},t)}{\partial t^2} - \nabla^2 u(\mb{x},t) = s(t)\delta(\mb{x}-\mb{x}_s)
+\end{equation}
+where:
+\begin{itemize}
+\item $\mb{x} = (x,z)$ is the spatial coordinate
+\item $c(\mb{x})$ is the velocity model
+\item $u(\mb{x},t)$ is the pressure wavefield
+\item $s(t)$ is the source wavelet
+\item $\mb{x}_s$ is the source location
+\end{itemize}
+
+For notational convenience, we define the model parameter as squared slowness:
+\[
+m(\mb{x}) = \frac{1}{c^2(\mb{x})}
+\]
+Then the wave equation becomes:
+\begin{equation}
+\label{eq:wave_eq_m}
+m(\mb{x})\frac{\partial^2 u(\mb{x},t)}{\partial t^2} - \nabla^2 u(\mb{x},t) = s(t)\delta(\mb{x}-\mb{x}_s)
+\end{equation}
+
+Define the wave operator $F(u,m)$:
+\begin{equation}
+\label{eq:F_operator}
+F(u,m) = m\ddot{u} - \nabla^2 u - s
+\end{equation}
+\[\text{where} \qquad \ddot{u} = \frac{\partial^2 u}{\partial t^2}\]
+
+\subsection{Conventional FWI Objective Function}
+
+Let $\mb{d}(\mb{x}_r, t)$ be the observed data at receiver locations $\mb{x}_r$, and let $P$ be the sampling operator that extracts the wavefield at receiver positions:
+\[
+P u = u(\mb{x}_r, t)
+\]
+
+The conventional FWI misfit function is:
+\begin{equation}
+\label{eq:J_misfit}
+J(m) = \frac{1}{2}\sum_{s=1}^{N_s} \int_0^T \|P u_s(m) - \mb{d}_s\|^2 dt
+\end{equation}
+where $N_s$ is the number of sources and $u_s$ solves $F(u_s, m) = 0$ for source $s$.
+
+For simplicity in derivation, we consider a single source and later generalize. The single-source misfit is:
+\begin{equation}
+\label{eq:J_single}
+J(m) = \frac{1}{2} \int_0^T \|P u(m) - \mb{d}\|^2 dt
+\end{equation}
+
+\section{Derivation of Conventional FWI Gradient}
+
+\subsection{Lagrangian Formulation}
+
+Introduce the Lagrangian for constrained optimization:
+\begin{equation}
+\label{eq:Lagrangian_J}
+\mc{L}(u, m, \lambda) = J(u) + \inner{\lambda}{F(u,m)}
+\end{equation}
+where $\lambda(\mb{x},t)$ is the Lagrange multiplier (adjoint field), and the inner product is defined as:
+\[
+\inner{a}{b} = \int_\Omega \int_0^T a(\mb{x},t) b(\mb{x},t) \, dt \, d\mb{x}
+\]
+
+We also define:
+\[
+\langle a,b\rangle_\Omega := \int_\Omega a(\mb{x})b(\mb{x})\,d\mb{x}
+\quad\text{and}\quad
+\langle a,b\rangle := \int_0^T\!\!\int_\Omega a(\mb{x},t)b(\mb{x},t)\,d\mb{x}\,dt
+\]
+
+with $\Omega$ being the spatial domain and $[0, T]$ the time interval.
+
+\subsection{First-Order Optimality Conditions (FOOC)}
+
+The first-order optimality conditions \footnote{These are also known as \textbf{Karush-Kuhn-Tucker (KKT)} conditions for constrained problems; these are the necessary conditions for a point to be a local optimum in constrained optimization.} are obtained by setting variations of $\mc{L}$ to zero:
+
+\subsubsection{State Equation}
+\textbf{Variation with respect to \texorpdfstring{$\lambda$}{lambda}:}
+\begin{equation}
+\label{eq:state_eq}
+\frac{\delta \mc{L}}{\delta \lambda} = 0 \quad \Rightarrow \quad F(u,m) = 0
+\end{equation}
+This recovers the forward wave equation (state equation).
+
+\subsubsection{Adjoint Equation}
+\textbf{Variation with respect to \texorpdfstring{$u$}{u}:}
+\begin{equation}
+\label{eq:adjoint_deriv}
+\frac{\delta \mc{L}}{\delta u} = \frac{\delta J}{\delta u} + (D_uF)^*\lambda = 0
+\end{equation}
+
+The first term is computed from the misfit functional:
+\[
+J(u) = \frac{1}{2}\int_0^T \|Pu - \mb{d}\|^2 dt = \frac{1}{2}\int_0^T (Pu - \mb{d})^T(Pu - \mb{d}) dt
+\]
+
+Taking the variation (the functional derivative is the space--time density
+paired against $\delta u$; no additional time integral appears):
+\begin{equation}
+\frac{\delta J}{\delta u} = P^T(Pu - \mb{d})
+\label{eq:dJ_du}
+\end{equation}
+
+For the second term, we compute the Fréchet derivative of $F$ with respect to $u$:
+\[
+F(u,m) = m\ddot{u} - \nabla^2 u - s
+\]
+
+The Fréchet derivative is a linear operator. For a perturbation $\delta u$:
+\[
+D_uF[\delta u] = m\delta\ddot{u} - \nabla^2 \delta u
+\]
+
+To find the adjoint operator, we use integration by parts in space and time. The space-time inner product is:
+\[
+\inner{\lambda}{D_uF[\delta u]} = \int_0^T \int_\Omega \lambda(m\delta\ddot{u} - \nabla^2 \delta u) d\mb{x} dt
+\]
+
+Integrating by parts twice in time for the first term (the boundary terms vanish because the forward field has fixed initial data, $\delta u(\mb{x},0)=\delta\dot{u}(\mb{x},0)=0$, and we impose terminal conditions $\lambda(\mb{x},T)=\dot{\lambda}(\mb{x},T)=0$ on the adjoint field):
+\[
+\int_0^T \int_\Omega \lambda m \delta\ddot{u} d\mb{x} dt = \int_0^T \int_\Omega m\ddot{\lambda} \delta u d\mb{x} dt
+\]
+
+For the spatial term, using Green's second identity and zero boundary conditions:
+\[
+\int_0^T \int_\Omega -\lambda \nabla^2 \delta u d\mb{x} dt = \int_0^T \int_\Omega -\nabla^2 \lambda \delta u d\mb{x} dt
+\]
+
+Therefore:
+\[
+\inner{\lambda}{D_uF[\delta u]} = \int_0^T \int_\Omega (m\ddot{\lambda} - \nabla^2 \lambda) \delta u d\mb{x} dt = \inner{m\ddot{\lambda} - \nabla^2 \lambda}{\delta u}
+\]
+
+This shows:
+\[
+(D_uF)^* = m\partial_t^2 - \nabla^2
+\]
+
+The adjoint equation becomes:
+\begin{equation}
+\label{eq:adjoint_eq}
+m\ddot{\lambda} - \nabla^2 \lambda = -P^T(Pu - \mb{d})
+\end{equation}
+
+With terminal conditions $\lambda(\mb{x}, T) = 0$ and $\dot{\lambda}(\mb{x}, T) = 0$ (solved backward in time).
+
+\subsubsection{Gradient Equation}
+\textbf{Variation with respect to \texorpdfstring{$m$}{m}:} at the point where the state and adjoint
+equations are satisfied, the reduced gradient equals the partial variation of the
+Lagrangian (it is \emph{not} set to zero -- it vanishes only at convergence):
+\begin{equation}
+\label{eq:gradient_deriv}
+\nabla_m J = \frac{\delta \mc{L}}{\delta m} = (D_mF)^*\lambda
+\end{equation}
+
+From $F(u,m) = m\ddot{u} - \nabla^2 u - s$, we have:
+\[
+D_mF[\delta m] = \delta m \cdot \ddot{u}
+\]
+
+Therefore:
+\begin{equation}
+\label{eq:gradient_J}
+\nabla_m J(\mb{x}) = \int_0^T \lambda(\mb{x},t) \ddot{u}(\mb{x},t) dt
+\end{equation}
+
+This is the conventional FWI gradient.
+
+\subsection{Summary: Conventional FWI Gradient Computation}
+
+To compute $\nabla_m J$:
+\begin{enumerate}
+\item Solve forward wave equation: $F(u,m) = 0$
+\item Solve adjoint wave equation: $m\ddot{\lambda} - \nabla^2 \lambda = -P^T(Pu - \mb{d})$ backward in time
+\item Compute gradient: $\nabla_m J(\mb{x}) = \int_0^T \lambda(\mb{x},t) \ddot{u}(\mb{x},t) dt$
+\end{enumerate}
+
+\section{New Objective Function: Minimizing the Gradient Norm}
+
+\subsection{Definition of the New Objective}
+
+Define the new objective functional:
+\begin{equation}
+\label{eq:Phi_def}
+\Phi(m) = \frac{1}{2}\|\nabla_m J(m)\|^2_\Omega = \frac{1}{2}\int_\Omega |\nabla_m J(\mb{x})|^2 d\mb{x}
+\end{equation}
+
+Let $g(\mb{x}) = \nabla_m J(\mb{x})$ denote the conventional FWI gradient. Then:
+\[
+\Phi(m) = \frac{1}{2}\int_\Omega |g(\mb{x})|^2 d\mb{x} = \frac{1}{2}\langle g, g \rangle_\Omega
+\]
+
+The goal is to compute $\nabla_m \Phi(m)$, the gradient of this new objective, using the adjoint state method.
+
+\section{Meta-Adjoint State Method for Computing \texorpdfstring{$\nabla_m\Phi$}{the Gradient of Phi}}
+\label{sec:meta_adjoint}
+
+\subsection{Constrained Optimization Problem}
+
+To compute $\nabla_m \Phi(m)$, we must account for the fact that $g(\mb{x}) = \nabla_m J(\mb{x})$ itself depends on $u$ and $\lambda$ through the wave equation constraints.
+
+The complete constrained problem is:
+\begin{align}
+\text{Minimize: } & \Phi(m) = \frac{1}{2}\langle g, g \rangle_\Omega \label{eq:phi_obj} \\
+\text{Subject to: } & F(u,m) = 0 \quad \text{(forward equation)} \label{eq:forward_constraint} \\
+& A(u,\lambda,m) = 0 \quad \text{(adjoint equation)} \label{eq:adjoint_constraint} \\
+& g(\mb{x}) = \int_0^T \lambda(\mb{x},t)\ddot{u}(\mb{x},t) dt \quad \text{(gradient definition)} \label{eq:gradient_constraint}
+\end{align}
+
+where:
+\[
+A(u,\lambda,m) := m\ddot{\lambda} - \nabla^2 \lambda + P^T(Pu - \mb{d})
+\]
+
+\subsection{Lagrangian for the Meta-Problem}
+
+Introduce Lagrange multipliers $\eta(\mb{x},t)$ and $\mu(\mb{x},t)$ for the wave equation constraints, and a spatial multiplier $\xi(\mb{x})$ for the gradient definition. Define the Lagrangian:
+\begin{equation}
+\label{eq:meta_Lagrangian}
+\mc{L}(u, \lambda, m, g, \eta, \mu, \xi) = \Phi(g) + \inner{\eta}{F(u,m)} + \inner{\mu}{A(u,\lambda,m)} + \langle \xi, g - \int_0^T \lambda \ddot{u} dt \rangle_\Omega
+\end{equation}
+
+However, since $g$ is explicitly defined by the constraint, we can substitute it directly:
+\begin{equation}
+\label{eq:meta_Lagrangian_simplified}
+\mc{L}(u, \lambda, m, \eta, \mu) = \frac{1}{2}\left\langle \int_0^T \lambda \ddot{u} dt, \int_0^T \lambda \ddot{u} dt \right\rangle_\Omega + \inner{\eta}{F(u,m)} + \inner{\mu}{A(u,\lambda,m)}
+\end{equation}
+
+\subsection{First-Order Optimality Conditions}
+
+Taking variations with respect to each variable:
+
+\subsubsection{Variation with respect to \texorpdfstring{$\eta$}{eta}}
+\[
+\frac{\delta \mc{L}}{\delta \eta} = 0 \quad \Rightarrow \quad F(u,m) = 0
+\]
+This recovers the forward wave equation.
+
+\subsubsection{Variation with respect to \texorpdfstring{$\mu$}{mu}}
+\[
+\frac{\delta \mc{L}}{\delta \mu} = 0 \quad \Rightarrow \quad A(u,\lambda,m) = 0
+\]
+This recovers the adjoint wave equation.
+
+\subsubsection{Variation with respect to \texorpdfstring{$u$}{u}}
+\label{sec:var_u}
+
+We need to compute:
+\[
+\frac{\delta \mc{L}}{\delta u} = \frac{\delta \Phi}{\delta u} + (D_uF)^*\eta + (D_uA)^*\mu = 0
+\]
+
+For the first term, using the chain rule:
+\begin{align}
+\delta_u\Phi = D_u\Phi[\delta u]
+&= D_u\left[\frac{1}{2}\int_\Omega \left(\int_0^T \lambda \ddot{u} dt\right)^2 d\mb{x}\right][\delta u] \nonumber \\
+&= \int_\Omega g(\mb{x}) D_u\left(\int_0^T \lambda \ddot{u} dt\right)[\delta u] d\mb{x} \nonumber \\
+&= \int_\Omega g(\mb{x}) \left(\int_0^T \lambda \delta\ddot{u} dt\right) d\mb{x} \nonumber \\
+&= \int_0^T \int_\Omega g(\mb{x}) \lambda(\mb{x},t) \delta\ddot{u} d\mb{x} dt \label{eq:dPhi_du}
+\end{align}
+
+Integrating by parts twice in time (with zero boundary conditions):
+\[
+\int_0^T g(\mb{x}) \lambda(\mb{x},t) \delta\ddot{u} dt = \int_0^T \ddot{\lambda}(\mb{x},t) g(\mb{x}) \delta u dt
+\]
+
+Therefore:
+\[
+\delta_u\Phi = \int_0^T \int_\Omega g(\mb{x}) \ddot{\lambda}(\mb{x},t) \delta u(\mb{x},t) d\mb{x} dt,
+\qquad \frac{\delta\Phi}{\delta u}=g\ddot\lambda.
+\]
+
+For the second term:
+\[
+\inner{\eta}{D_uF[\delta u]} = \int_0^T \int_\Omega \eta (m\delta\ddot{u} - \nabla^2 \delta u) d\mb{x} dt
+\]
+
+Applying the adjoint operator (integration by parts):
+\[
+\inner{\eta}{D_uF[\delta u]} = \int_0^T \int_\Omega (m\ddot{\eta} - \nabla^2 \eta) \delta u d\mb{x} dt
+\]
+
+For the third term, from $A(u,\lambda,m) = m\ddot{\lambda} - \nabla^2\lambda + P^T(Pu - \mb{d})$:
+\[
+D_uA[\delta u] = P^T P \delta u
+\]
+
+Therefore:
+\[
+\inner{\mu}{D_uA[\delta u]} = \int_0^T \int_\Omega \mu P^T P \delta u d\mb{x} dt
+\]
+
+Combining all terms, the meta-adjoint equation for $u$ is:
+\begin{equation}
+\label{eq:meta_adjoint_u}
+m\ddot{\eta} - \nabla^2 \eta + P^T P \mu = -g(\mb{x}) \ddot{\lambda}(\mb{x},t)
+\end{equation}
+
+with terminal conditions $\eta(\mb{x},T) = 0$ and $\dot{\eta}(\mb{x},T) = 0$.
+
+\subsubsection{Variation with respect to \texorpdfstring{$\lambda$}{lambda}}
+\label{sec:var_lambda}
+
+Similarly:
+\[
+\frac{\delta \mc{L}}{\delta \lambda} = \frac{\delta \Phi}{\delta \lambda} + (D_\lambda A)^*\mu = 0
+\]
+
+For the first term:
+\begin{align}
+\delta_\lambda\Phi = D_\lambda\Phi[\delta\lambda]
+&= \int_\Omega g(\mb{x}) D_\lambda\left(\int_0^T \lambda \ddot{u} dt\right)[\delta\lambda] d\mb{x} \nonumber \\
+&= \int_\Omega g(\mb{x}) \left(\int_0^T \delta\lambda \ddot{u} dt\right) d\mb{x} \nonumber \\
+&= \int_0^T \int_\Omega g(\mb{x}) \ddot{u}(\mb{x},t) \delta\lambda(\mb{x},t) d\mb{x} dt \label{eq:dPhi_dlambda}
+\end{align}
+
+Thus $\delta\Phi/\delta\lambda=g\ddot u$ is the corresponding space--time
+functional-derivative density.
+
+For the second term, from $A(u,\lambda,m) = m\ddot{\lambda} - \nabla^2\lambda + P^T(Pu - \mb{d})$:
+\[
+D_\lambda A[\delta\lambda] = m\delta\ddot{\lambda} - \nabla^2 \delta\lambda
+\]
+
+Applying the adjoint operator:
+\[
+\inner{\mu}{D_\lambda A[\delta\lambda]} = \int_0^T \int_\Omega (m\ddot{\mu} - \nabla^2 \mu) \delta\lambda d\mb{x} dt
+\]
+
+The meta-adjoint equation for $\lambda$ is:
+\begin{equation}
+\label{eq:meta_adjoint_lambda}
+m\ddot{\mu} - \nabla^2 \mu = -g(\mb{x}) \ddot{u}(\mb{x},t)
+\end{equation}
+
+with \textbf{initial} conditions $\mu(\mb{x},0) = 0$ and $\dot{\mu}(\mb{x},0) = 0$,
+solved \textbf{forward} in time. The time direction follows from the boundary terms
+of the double integration by parts: the admissible variations satisfy
+$\delta\lambda(\mb{x},T) = \delta\dot{\lambda}(\mb{x},T) = 0$ (the terminal conditions
+of the adjoint system are constraints), while $\delta\lambda(\mb{x},0)$ and
+$\delta\dot{\lambda}(\mb{x},0)$ are free -- forcing $\mu$ and $\dot{\mu}$ to vanish at
+$t=0$. Intuitively, $\mu$ is the adjoint of the $\lambda$-system, and since $\lambda$
+runs backward, its adjoint runs forward.
+
+\subsubsection{Variation with respect to \texorpdfstring{$m$}{m}}
+\label{sec:var_m}
+
+Finally:
+\[
+\frac{\delta \mc{L}}{\delta m} = (D_mF)^*\eta + (D_mA)^*\mu = \nabla_m \Phi
+\]
+
+From $F(u,m) = m\ddot{u} - \nabla^2 u - s$:
+\[
+D_mF[\delta m] = \delta m \cdot \ddot{u}
+\]
+
+Therefore:
+\[
+\inner{\eta}{D_mF[\delta m]} = \int_0^T \int_\Omega \eta(\mb{x},t) \ddot{u}(\mb{x},t) \delta m(\mb{x}) d\mb{x} dt
+\]
+
+From $A(u,\lambda,m) = m\ddot{\lambda} - \nabla^2\lambda + P^T(Pu - \mb{d})$:
+\[
+D_mA[\delta m] = \delta m \cdot \ddot{\lambda}
+\]
+
+Therefore:
+\[
+\inner{\mu}{D_mA[\delta m]} = \int_0^T \int_\Omega \mu(\mb{x},t) \ddot{\lambda}(\mb{x},t) \delta m(\mb{x}) d\mb{x} dt
+\]
+
+Combining:
+\begin{equation}
+\label{eq:grad_Phi_final}
+\boxed{\nabla_m \Phi(\mb{x}) = \int_0^T \left[\eta(\mb{x},t)\ddot{u}(\mb{x},t) + \mu(\mb{x},t)\ddot{\lambda}(\mb{x},t)\right] dt}
+\end{equation}
+
+This is the gradient of the new objective function $\Phi(m)$.
+
+\subsection{Summary: Meta-Adjoint Algorithm}
+
+To compute $\nabla_m \Phi(m)$:
+\begin{enumerate}
+\item \textbf{Forward solve:} $F(u,m) = 0$
+\[
+m\ddot{u} - \nabla^2 u = s
+\]
+
+\item \textbf{Adjoint solve:} $A(u,\lambda,m) = 0$ (backward in time)
+\[
+m\ddot{\lambda} - \nabla^2 \lambda = -P^T(Pu - \mb{d})
+\]
+
+\item \textbf{Compute conventional gradient:}
+\[
+g(\mb{x}) = \nabla_m J(\mb{x}) = \int_0^T \lambda(\mb{x},t)\ddot{u}(\mb{x},t) dt
+\]
+
+\item \textbf{Meta-adjoint solve for $\mu$:} (\textbf{forward} in time, with
+$\mu(\mb{x},0)=\dot{\mu}(\mb{x},0)=0$)
+\[
+m\ddot{\mu} - \nabla^2 \mu = -g(\mb{x})\ddot{u}(\mb{x},t)
+\]
+
+\item \textbf{Meta-adjoint solve for $\eta$:} (backward in time, with
+$\eta(\mb{x},T)=\dot{\eta}(\mb{x},T)=0$, using the stored $\mu$)
+\[
+m\ddot{\eta} - \nabla^2 \eta = -g(\mb{x})\ddot{\lambda}(\mb{x},t) - P^T P \mu
+\]
+
+\item \textbf{Compute gradient of $\Phi$:}
+\[
+\nabla_m \Phi(\mb{x}) = \int_0^T \left[\eta(\mb{x},t)\ddot{u}(\mb{x},t) + \mu(\mb{x},t)\ddot{\lambda}(\mb{x},t)\right] dt
+\]
+\end{enumerate}
+
+\textbf{Important Note:} Although the $\eta$-equation contains the $P^T P \mu$ term,
+the two meta-adjoint solves are \emph{not} coupled as a system: the $\mu$-equation
+depends only on $g$ and $\ddot{u}$, so $\mu$ is computed first (forward in time) and
+then enters the $\eta$-equation as a known receiver-side source. No simultaneous or
+iterative solution is required -- the total cost remains two additional distinct wavefield systems; actual replay cost depends on implementation.
+
+\section{Physical Interpretation}
+
+\subsection{Conventional FWI (\texorpdfstring{$\min J$}{min J})}
+\begin{itemize}
+\item Minimizes data misfit directly
+\item The negative gradient is the steepest-descent direction in the selected model-space metric
+\item Prone to cycle-skipping and local minima
+\end{itemize}
+
+\subsection{Gradient-Norm FWI (\texorpdfstring{$\min\Phi$}{min Phi})}
+\begin{itemize}
+\item Seeks models where the conventional gradient vanishes
+\item Implicitly incorporates second-order (curvature) information through the Hessian
+\item May have different local minima structure
+\item Four distinct wavefield systems (forward, adjoint, two meta-adjoints), versus two for conventional FWI; replay adds work
+\end{itemize}
+
+\subsection{Connection to Second-Order Methods}
+
+The gradient $\nabla_m \Phi = H g$ where $H$ is the Hessian of $J$. This means:
+\begin{itemize}
+\item The search direction is Hessian-weighted
+\item Automatically incorporates curvature information
+\item Uses $-Hg$, whereas Newton uses $-H^{-1}g$; these generally have different conditioning
+\item May converge faster in certain regimes
+\end{itemize}
+
+\section{Computational Implementation}
+
+\subsection{Algorithm Overview}
+
+\begin{algorithm}
+\caption{Gradient-Norm-Based FWI}
+\begin{algorithmic}[1]
+\State \textbf{Input:} Initial model $m^{(0)}$, observed data $\mb{d}$, source $s(t)$
+\State \textbf{Output:} Updated model $m^*$
+
+\For{iteration $k = 0, 1, 2, \ldots$}
+    \State \textbf{Step 1:} Solve forward wave equation for $u^{(k)}$
+    \State \textbf{Step 2:} Solve adjoint wave equation for $\lambda^{(k)}$ (backward in time)
+    \State \textbf{Step 3:} Compute conventional gradient $g^{(k)}(\mb{x}) = \int_0^T \lambda^{(k)} \ddot{u}^{(k)} dt$
+    \State \textbf{Step 4:} Solve meta-adjoint equation for $\mu^{(k)}$ (forward in time)
+    \State \textbf{Step 5:} Solve meta-adjoint equation for $\eta^{(k)}$ (backward in time, using the stored $\mu^{(k)}$)
+    \State \textbf{Step 6:} Compute $\nabla_m \Phi^{(k)}(\mb{x}) = \int_0^T [\eta^{(k)} \ddot{u}^{(k)} + \mu^{(k)} \ddot{\lambda}^{(k)}] dt$
+    \State \textbf{Step 7:} Update model: $m^{(k+1)} = m^{(k)} - \alpha^{(k)} \nabla_m \Phi^{(k)}$
+    \State \textbf{Step 8:} Check $\|\nabla_m \Phi^{(k)}\|$ and report $J$ and $\|g^{(k)}\|$
+\EndFor
+\end{algorithmic}
+\end{algorithm}
+
+\subsection{Computational Cost per Iteration}
+
+\begin{table}[H]
+\centering
+\caption{Computational cost comparison}
+\begin{tabular}{lcc}
+\toprule
+\textbf{Method} & \textbf{Nominal Solves} & \textbf{Nominal Cost} \\
+\midrule
+Conventional FWI & 2 (forward + adjoint) & 1.0× \\
+Gradient-Norm FWI & 4 (adds $\mu$, $\eta$ solves) & 2.0× \\
+Newton--CG ($N$ inner iter.) & $2 + 2N$ & $1 + N$× \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\textbf{Note:} The table counts ideal solve equivalents for one objective/gradient evaluation. Checkpoint replay, transfers, and line-search evaluations add work, so these ratios are not measured runtime predictions. Any convergence advantage requires numerical evidence.
+
+\subsection{Discrete Implementation}
+
+The scalar and first-order formulations require consistent source and model
+coordinates. Write $m_s=1/c^2$ for this paper's squared slowness and
+$m_c=1/(\rho c^2)=m_s/\rho$ for the companion paper's compressibility.
+At constant density, eliminating velocity from
+$\rho\partial_t\mathbf v+\nabla p=0$ and
+$m_c\partial_t p+\nabla\cdot\mathbf v=q$ gives
+\[
+ m_s\partial_t^2p-\nabla^2p=\rho\partial_tq.
+\]
+Equivalence to the scalar source $s$ therefore requires
+$s=\rho\partial_tq$ and matching initial and boundary data, rather than
+injecting the same sampled wavelet into both systems. For the same physical
+misfit at fixed density, $g_{m_c}=\rho g_{m_s}$ and
+$\Phi_{m_c}=\rho^2\Phi_{m_s}$. The shared discrete specification below
+uses the implemented first-order source convention and compressibility
+coordinates; its symbol $m$ denotes $m_c$.
+
+For finite-difference discretization:
+\begin{itemize}
+\item The code uses the first-order velocity--pressure system on a staggered
+      grid, with second-order leapfrog stepping in the undamped interior
+      (see the companion derivation in \nolinkurl{Gradient_Norm_Objective_Functional_for_Acoustic_FWI_First_Order_Derivation.tex})
+\item Store (or checkpoint and replay) the wavefields $u$ and $\lambda$ for use in
+      the meta-adjoint sources
+\item Implement absorbing boundary conditions (PML or sponge layers)
+\item Solve $\mu$ \textbf{forward} in time alongside (or after) the forward wavefield;
+      solve $\eta$ \textbf{backward} in time alongside the adjoint wavefield, injecting
+      the stored $\mu$ at the receivers
+\end{itemize}
+
+\section{Theoretical Properties}
+
+\subsection{Relationship to Hessian}
+
+As shown in Section~\ref{sec:hessian_relationship}, the gradient of $\Phi$ satisfies:
+\[
+\nabla_m \Phi = H \nabla_m J
+\]
+where $H = \nabla_m^2 J$ is the Hessian of the conventional objective.
+
+This relationship reveals that minimizing $\Phi$ is equivalent to seeking stationary points of $J$ weighted by local curvature.
+
+\subsection{Convergence Properties}
+
+\textbf{Critical Points:}
+\begin{itemize}
+\item $\nabla_m \Phi = 0 \iff H \nabla_m J = 0$
+\item If $H$ is non-singular: $\nabla_m \Phi = 0 \iff \nabla_m J = 0$
+\item Critical points of $\Phi$ coincide with critical points of $J$ when $H$ is invertible
+\end{itemize}
+
+\textbf{Potential Advantages:}
+\begin{itemize}
+\item Different objective landscape may avoid certain local minima
+\item Hessian weighting may emphasize well-constrained model parameters
+\item Curvature changes the weighting; it is not a substitute for an explicit regularization term
+\end{itemize}
+
+\textbf{Potential Challenges:}
+\begin{itemize}
+\item Two additional distinct wavefield systems, with implementation-dependent replay and transfer costs
+\item Additional sequential meta-adjoint solves and checkpoint replay
+\item Convergence theory not yet fully developed
+\item Requires careful step-size selection
+\end{itemize}
+
+\section{Connection to Matrix Formulation}
+\label{sec:hessian_relationship}
+
+To understand the relationship between $\nabla \Phi$ and the Hessian $H$, consider the discrete case where the model is represented as a vector $\mathbf{m} \in \mathbb{R}^N$ and the conventional gradient as $\mathbf{g}(\mathbf{m}) = \nabla_{\mathbf{m}} J(\mathbf{m}) \in \mathbb{R}^N$.
+
+\subsection{Objective Function in Discrete Form}
+
+The new objective $\Phi$ in discrete form is:
+\[
+\Phi(\mathbf{m}) = \frac{1}{2} \mathbf{g}(\mathbf{m})^\top \mathbf{g}(\mathbf{m}) = \frac{1}{2} \sum_{i=1}^N [g_i(\mathbf{m})]^2
+\]
+
+where $g_i(\mathbf{m}) = \frac{\partial J}{\partial m_i}$.
+
+\subsection{Gradient Computation Using Chain Rule}
+
+Taking the gradient with respect to $\mathbf{m}$:
+\[
+\nabla_{\mathbf{m}} \Phi(\mathbf{m}) = \nabla_{\mathbf{m}} \left[ \frac{1}{2} \mathbf{g}(\mathbf{m})^\top \mathbf{g}(\mathbf{m}) \right]
+\]
+
+Applying the product rule for vector calculus:
+\[
+\nabla_{\mathbf{m}} \left[\mathbf{g}^\top \mathbf{g}\right] = 2 \left(\nabla_{\mathbf{m}} \mathbf{g}\right)^\top \mathbf{g}
+\]
+
+Recognizing that $\nabla_{\mathbf{m}} \mathbf{g}(\mathbf{m}) = \nabla_{\mathbf{m}}^2 J(\mathbf{m}) = H(\mathbf{m})$, we have:
+\[
+\nabla_{\mathbf{m}} \Phi(\mathbf{m}) = \frac{1}{2} \cdot 2 H(\mathbf{m})^\top \mathbf{g}(\mathbf{m}) = H(\mathbf{m})^\top \mathbf{g}(\mathbf{m})
+\]
+
+For twice continuously differentiable functions, the Hessian is symmetric: $H(\mathbf{m})^\top = H(\mathbf{m})$. Thus:
+\[
+\boxed{\nabla_{\mathbf{m}} \Phi(\mathbf{m}) = H(\mathbf{m}) \mathbf{g}(\mathbf{m})}
+\]
+
+\subsection{Compact Notation}
+
+This fundamental relationship can be written compactly as:
+\[
+\boxed{\nabla \Phi = H \mathbf{g}}
+\]
+where $\nabla \Phi = \nabla_{\mathbf{m}} \Phi(\mathbf{m})$, $H = \nabla_{\mathbf{m}}^2 J(\mathbf{m})$, and $\mathbf{g} = \nabla_{\mathbf{m}} J(\mathbf{m})$.
+
+\subsection{Component Form Verification}
+
+For clarity, in component form this relationship reads:
+\[
+\frac{\partial \Phi}{\partial m_j} = \sum_{i=1}^N \frac{\partial^2 J}{\partial m_j \partial m_i} \frac{\partial J}{\partial m_i} = \sum_{i=1}^N H_{ji} g_i, \quad j = 1,\dots,N
+\]
+which is precisely the $j$-th component of the matrix-vector product $H\mathbf{g}$.
+
+\subsection{Continuum Limit}
+
+In the continuum limit where $m(\mathbf{x})$ is a field, the relationship becomes:
+\[
+\frac{\delta \Phi}{\delta m(\mathbf{x})} = \int_\Omega H(\mathbf{x}, \mathbf{x}') \, \frac{\delta J}{\delta m(\mathbf{x}')} \, d\mathbf{x}'
+\]
+where $H(\mathbf{x}, \mathbf{x}') = \frac{\delta^2 J}{\delta m(\mathbf{x}) \delta m(\mathbf{x}')}$ is the Hessian kernel (symmetric: $H(\mathbf{x}, \mathbf{x}') = H(\mathbf{x}', \mathbf{x})$).
+
+\subsection{Geometric and Computational Implications}
+
+\subsubsection{Geometric Interpretation}
+
+The relationship $\nabla \Phi = H \mathbf{g}$ has important implications:
+\begin{itemize}
+    \item The gradient of $\Phi$ is a \textbf{Hessian-weighted} conventional gradient
+    \item This is not the Newton direction; local curvature of $\Phi$ is $H^\top H$ at $g=0$, a stationary point of $J$
+    \item The update direction $-\nabla \Phi = -H\mathbf{g}$ incorporates second-order curvature information
+    \item For bounded $H$, $\|\nabla\Phi\|\le\|H\|\,\|g\|$; the objective $\Phi$, rather than its gradient, is quadratic in $\|g\|$
+\end{itemize}
+
+\subsubsection{Computational Significance}
+
+The explicit wave-based formula derived in Section~\ref{sec:meta_adjoint}:
+\[\boxed{
+\nabla_m \Phi(\mathbf{x}) = \int_{0}^{T} \left[ \eta(\mathbf{x}, t) \ddot{u}(\mathbf{x}, t) + \mu(\mathbf{x}, t) \ddot{\lambda}(\mathbf{x}, t) \right] dt}
+\]
+provides an \textbf{efficient computational realization} of the Hessian-vector product $H\mathbf{g}$ without constructing the dense $N \times N$ Hessian matrix.
+
+This approach:
+\begin{itemize}
+    \item Avoids $O(N^2)$ storage and $O(N^3)$ operations of explicit Hessian methods
+    \item Introduces two additional distinct wavefield systems (the $\mu$ and $\eta$ solves).
+          Actual work also includes checkpoint replay, repeated chains, transfers,
+          and any additional line-search evaluations
+    \item Provides \textbf{exact} Hessian-vector products up to numerical discretization
+    \item Enables scalable second-order optimization for large-scale inverse problems
+\end{itemize}
+
+\subsection{Connection to Other Second-Order Methods}
+
+\begin{itemize}
+    \item \textbf{Newton's method}: Uses $-H^{-1}\mathbf{g}$; our direction is $-H\mathbf{g}$ (no inversion)
+    \item \textbf{Gauss-Newton}: Approximates $H \approx \mathbf{J}_r^\top \mathbf{J}_r$, where $\mathbf{J}_r$ is the Jacobian of the residuals (not to be confused with the misfit $J$); our method uses the full Hessian
+    \item \textbf{Natural gradient}: Uses Fisher information matrix as preconditioner; our method uses the actual Hessian
+    \item \textbf{Trust-region methods}: Our direction provides curvature information for step-size selection
+\end{itemize}
+
+\subsection{Limitations and Approximations}
+
+While the relationship $\nabla \Phi = H \mathbf{g}$ is exact mathematically:
+\begin{itemize}
+    \item In practice, numerical discretization introduces approximation errors
+    \item The wave-based computation assumes exact solutions of PDE constraints
+    \item The identity $\nabla\Phi=H^\top g$ is exact for differentiable discrete objectives; it has no additional large-gradient remainder
+    \item The symmetry $H^\top = H$ holds exactly only for exact derivatives
+\end{itemize}
+
+Nevertheless, this relationship provides the theoretical foundation for understanding why minimizing $\Phi$ may yield improved convergence properties compared to conventional FWI.
+
+\input{discrete_implementation.tex}
+
+\section{Conclusions}
+
+\subsection{Main Contributions}
+\begin{enumerate}
+\item Studied a gradient-norm FWI objective: minimizing the norm of the conventional gradient
+\item Derived the gradient using a meta-adjoint state method
+\item Showed the connection to Hessian-based optimization
+\item Provided complete implementation details
+\end{enumerate}
+
+\subsection{Future Directions}
+\begin{itemize}
+\item Numerical experiments on synthetic and field data
+\item Convergence analysis and comparison with conventional FWI
+\item Extension to elastic and anisotropic media
+\item Hybrid methods combining $J$ and $\Phi$
+\item Preconditioning strategies for the meta-adjoint system
+\end{itemize}
+
+\section{Appendix: Partial Derivative of the Cost Function \texorpdfstring{$C(u)$}{C(u)}}
+
+Given the cost function:
+\begin{equation}
+    C(u) = \frac{1}{2} \|Ru - d_{\text{obs}}\|_2^2
+\end{equation}
+
+The expression is a squared $L_2$ norm (also known as the Euclidean norm), which is a common form in least-squares optimization problems.
+
+Where:
+\begin{itemize}
+    \item $R$ is a matrix (often a restriction or observation operator matrix; in the
+          notation of the main text, $R \equiv P$ and $C \equiv J$).
+    \item $u$ is the vector we are differentiating with respect to.
+    \item $d_{\text{obs}}$ is a vector of observed data.
+\end{itemize}
+
+To find the partial derivative with respect to $u$, we expand the squared $L_2$ norm using the identity $\|x\|_2^2 = x^T x$:
+
+1. Expand the norm into matrix notation:
+\[C(u) = \frac{1}{2} (Ru - d_{\text{obs}})^T (Ru - d_{\text{obs}})\]
+
+2. Expand the product:
+\[C(u) = \frac{1}{2} \left( (Ru)^T Ru - (Ru)^T d_{\text{obs}} - d_{\text{obs}}^T Ru + d_{\text{obs}}^T d_{\text{obs}} \right)\]
+
+Using the property $(AB)^T = B^T A^T$ and the fact that $(Ru)^T d_{\text{obs}}$ is a scalar (so it equals its own transpose $d_{\text{obs}}^T Ru$), we can simplify this to:
+\[C(u) = \frac{1}{2} \left( u^T R^T R u - 2 d_{\text{obs}}^T R u + d_{\text{obs}}^T d_{\text{obs}} \right)\]
+
+3. Take the partial derivative with respect to $u$:
+
+\begin{align*}
+    \frac{\partial C}{\partial u} &= \frac{1}{2} \left( \frac{\partial}{\partial u} (u^T R^T R u) - \frac{\partial}{\partial u} (2 d_{\text{obs}}^T R u) + \frac{\partial}{\partial u} (d_{\text{obs}}^T d_{\text{obs}}) \right)
+\end{align*}
+
+We apply standard rules of matrix calculus:
+\begin{itemize}
+    \item $\frac{\partial}{\partial x} (x^T A x) = (A + A^T)x$ (If $A$ is symmetric, this is $2Ax$)
+    \item $\frac{\partial}{\partial x} (b^T x) = b$
+    \item $\frac{\partial}{\partial x} (x^T b) = b$ (since scalars are their own transpose)
+\end{itemize}
+
+Applying these to our terms:
+\begin{itemize}
+    \item $\frac{\partial}{\partial u} (u^T R^T R u) = (R^T R + (R^T R)^T) u = 2 R^T R u$ (since $R^T R$ is symmetric)
+    \item $\frac{\partial}{\partial u} (2 d_{\text{obs}}^T R u) = 2 R^T d_{\text{obs}}$
+    \item The term $d_{\text{obs}}^T d_{\text{obs}}$ is constant with respect to $u$, so its derivative is $0$.
+\end{itemize}
+
+4. Combine the results:
+
+\begin{align*}
+    \frac{\partial C}{\partial u} &= \frac{1}{2} \left( 2 R^T R u - 2 R^T d_{\text{obs}} + 0 \right)
+\end{align*}
+
+\[\frac{\partial C}{\partial u} = \frac{1}{2} \left( 2 R^T R u - 2 R^T d_{\text{obs}} \right)\]
+
+Simplifying, we obtain the final expression:
+\begin{equation}
+    \boxed{\frac{\partial C}{\partial u} = R^T (Ru - d_{\text{obs}})}
+\end{equation}
+
+This is the standard result for the gradient of a least-squares objective function.
+
+
+\end{document}

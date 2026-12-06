@@ -1,0 +1,12 @@
+# Core dependencies (mirrors project.dependencies in pyproject.toml)
+numpy>=1.20.0
+scipy>=1.7.0
+matplotlib>=3.3.0
+pyopencl>=2021.2.6
+
+# Optional -- only needed for specific features; NOT required by the core engine:
+#   hdf5storage : reading MATLAB v7.3 files in seismic_io (falls back to scipy.io)
+#   torch       : the experimental PyTorch engine (wave_propagation_torch / torchfwi)
+#   requests, segyio : downloading/parsing the Marmousi model (pip install .[marmousi])
+# Use pip install ".[matlab]" for version-compatible MATLAB v7.3 dependencies.
+# torch>=2.0

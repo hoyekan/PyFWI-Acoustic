@@ -1,0 +1,85 @@
+[build-system]
+requires = ["hatchling>=1.26.3"]
+build-backend = "hatchling.build"
+
+[project]
+name = "pyfwi-acoustic"
+dynamic = ["version"]
+description = "A GPU-accelerated framework for Acoustic Full Waveform Inversion (FWI) and Time-Lapse FWI."
+readme = "README.md"
+requires-python = ">=3.8"
+license = "GPL-3.0-only"
+license-files = ["LICENSE"]
+authors = [{name = "hoyekan", email = "oyekan.geophysics@gmail.com"}]
+classifiers = [
+    "Programming Language :: Python :: 3",
+    "Operating System :: OS Independent",
+    "Topic :: Scientific/Engineering :: Physics",
+    "Intended Audience :: Science/Research",
+    "Intended Audience :: Education",
+]
+dependencies = [
+    "numpy>=1.20.0",
+    "scipy>=1.7.0",
+    "matplotlib>=3.3.0",
+    "pyopencl>=2021.2.6",
+]
+
+[project.optional-dependencies]
+marmousi = ["requests", "segyio"]
+torch = ["torch>=2.0"]
+matlab = [
+    "hdf5storage>=0.2.2; python_version >= '3.10'",
+    "hdf5storage>=0.1.19,<0.2; python_version < '3.10'",
+    # hdf5storage 0.1.x requires NumPy 1.x and setuptools with pkg_resources.
+    "numpy<2; python_version < '3.10'",
+    "setuptools<81; python_version < '3.10'",
+]
+
+[project.urls]
+Homepage = "https://github.com/hoyekan/PyFWI-Acoustic"
+"Bug Tracker" = "https://github.com/hoyekan/PyFWI-Acoustic/issues"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+# Numerical checks attach per-test metrics through pytest's record_property.
+junit_family = "xunit1"
+
+[tool.hatch.version]
+path = "pyfwi_acoustic/version.py"
+pattern = '(?m)^version\s*=\s*"(?P<version>[^"]+)"'
+
+[tool.hatch.build]
+# Reference arrays must ship even when broad local .gitignore patterns match them.
+ignore-vcs = true
+exclude = [
+    "**/__pycache__",
+    "**/.ipynb_checkpoints",
+    "**/anaconda_projects",
+    "**/*.py[cod]",
+    "**/*.cl.cache",
+    "**/.DS_Store",
+    "**/Thumbs.db",
+    "/docs/_build",
+    "/docs/build",
+    "/example/*.png",
+]
+
+[tool.hatch.build.targets.wheel]
+packages = ["pyfwi_acoustic"]
+
+[tool.hatch.build.targets.sdist]
+include = [
+    "/pyfwi_acoustic",
+    "/tests",
+    "/tools",
+    "/docs",
+    "/theory",
+    "/example",
+    "/README.md",
+    "/LICENSE",
+    "/CITATION.cff",
+    "/pyproject.toml",
+    "/requirements*.txt",
+    "/readthedocs.yaml",
+]

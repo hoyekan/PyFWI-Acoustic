@@ -1,0 +1,30 @@
+cff-version: 1.2.0
+message: "If you use this software, please cite it as below, and also cite the foundational PyFWI paper listed under references."
+title: "PyFWI-Acoustic: A GPU-accelerated framework for Acoustic Full Waveform Inversion and Time-Lapse Monitoring"
+authors:
+  - family-names: "Oyekan"
+    given-names: "Hammed Ajiboye"
+version: 0.1.0
+# date-released: 2026-07-15
+url: "https://github.com/hoyekan/PyFWI-Acoustic"
+license: GPL-3.0-only
+
+# PyFWI-Acoustic adapts the architecture of PyFWI (GPL-3.0). Please also cite:
+references:
+  - type: article
+    title: "PyFWI: A Python package for full-waveform inversion and reservoir monitoring"
+    authors:
+      - family-names: "Mardan"
+        given-names: "Amir"
+        orcid: "https://orcid.org/0000-0002-0417-1259"
+      - family-names: "Giroux"
+        given-names: "Bernard"
+        orcid: "https://orcid.org/0000-0002-2042-2759"
+      - family-names: "Fabien-Ouellet"
+        given-names: "Gabriel"
+        orcid: "https://orcid.org/0000-0002-1849-3718"
+    journal: "SoftwareX"
+    volume: 22
+    year: 2023
+    start: 101384
+    doi: "10.1016/j.softx.2023.101384"

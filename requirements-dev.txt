@@ -1,0 +1,18 @@
+# Install these if you are developing, testing, or building docs for PyFWI-Acoustic
+-r requirements.txt
+
+# Testing
+pytest>=7.0.0
+ruff
+build
+
+# Documentation (mirror of docs/requirements.txt; pandoc binary also required)
+sphinx>=5.0.0
+sphinx-rtd-theme>=1.2.0
+nbsphinx>=0.9.0
+myst-parser>=1.0.0
+ipykernel
+
+# Marmousi Optional Data Parsers
+requests
+segyio

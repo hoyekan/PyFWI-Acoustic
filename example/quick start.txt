@@ -1,0 +1,20 @@
+# Run from the repository root after installation.
+import numpy as np
+from pyfwi_acoustic import FWI, WavePropagator, Source
+from pyfwi_acoustic.acquisition import surface_seismic
+
+inpa = dict(dt=0.002, t=0.4, dh=10., sdo=4, npml=15,
+            max_velocity=4000., cost_function_type='l2')
+shape = (50, 70)
+sources, receivers = surface_seismic(2, 10., 700., 10., 4)
+source = Source(sources, inpa['dh'], inpa['dt'])
+source.Ricker(20., scale_factor=1e6)
+initial = dict(vp=np.full(shape, 2000., np.float32),
+               rho=np.full(shape, 1800., np.float32))
+truth = {key: value.copy() for key, value in initial.items()}
+truth['vp'][20:30, 30:40] = 2200.
+wave = WavePropagator(inpa, source, receivers, shape, chpr=0)
+observed = wave.forward_modeling(truth)
+engine = FWI(observed, inpa, source, receivers, shape, chpr=10)
+recovered, costs = engine(initial, method='lbfgs', iter=[5],
+    freqs=[20.], n_params=1, k_0=1, k_end=2)

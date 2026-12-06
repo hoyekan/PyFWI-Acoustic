@@ -1,0 +1,309 @@
+% Shared include, not a standalone document. Requires amsmath, amssymb, hyperref.
+% Compiled through the two derivation papers and the two main.tex guides.
+\section{Discrete implementation and scope of the objective}
+\label{sec:discrete-contract}
+
+This specification connects the continuous derivations to the numerical engine.
+Continuous Lagrange multipliers and discrete state covectors have different
+normalizations. Density is sampled at the array indices of the staggered
+velocity updates; staggered-node density averaging is not performed.
+
+\subsection{Model coordinates, shot sums, and stationarity}
+For $N_m$ physical pixels, write $z=(m,\rho)$ and $\theta=(v_p,\rho)$, where
+\[
+ m=(\rho v_p^2)^{-1},\qquad
+ g=\nabla_m J\big|_\rho,\qquad
+ \Phi(\theta)=\tfrac12 g^\top g.
+\]
+Here $J$ is the unregularized data misfit. The driver adds TV, prior, and
+parameter-relation penalties outside $\Phi$; it does not take the norm of the
+gradient of a regularized $J$. The norm contains the compressibility block
+only. Density still affects $g$ through both wave equations. For multiple shots,
+\[
+ g=\sum_j\nabla_m J_j,\qquad
+ \Phi=\tfrac12\Bigl\|\sum_j\nabla_m J_j\Bigr\|^2,
+\]
+which differs from the sum of the individual shot-gradient norms. The code
+uses Euclidean sums over recorded samples and model pixels, without implicit
+$\Delta t$ or cell-area weights. Continuous $L^2$ densities require a consistent
+quadrature/Riesz map. The gradient norm changes under reparameterization.
+
+Define the Jacobian of the selected gradient by
+\[
+ B_z=\frac{\partial g}{\partial z}
+     =\begin{bmatrix}H_{mm}&H_{m\rho}\end{bmatrix}.
+\]
+Then $\nabla_m\Phi=H_{mm}^\top g$ and
+$\partial_\rho\Phi|_m=H_{m\rho}^\top g$. In physical coordinates,
+$B_\theta=B_z\,\partial z/\partial\theta$ and
+$\nabla_\theta\Phi=B_\theta^\top g$, with
+\[
+ \frac{\partial m}{\partial v_p}=-\frac{2}{\rho v_p^3},\qquad
+ \frac{\partial m}{\partial\rho}\Big|_{v_p}
+       =-\frac{1}{\rho^2v_p^2}.
+\]
+The density derivative includes the independent momentum contribution.
+
+Every stationary point of $J$, including maxima and saddles, gives $\Phi=0$.
+Conversely $\Phi=0$ establishes stationarity in the selected compressibility
+block only; the independent density derivative of $J$ need not vanish.
+Stationarity of $\Phi$ means $B_\theta^\top g=0$. It does not imply $g=0$
+when $B_\theta^\top$ has a nontrivial nullspace. Neither small $\Phi$ nor
+small $\nabla\Phi$ alone proves good data fit or removal of cycle skipping.
+
+At $g=0$, the joint physical curvature is
+\[
+ \nabla_\theta^2\Phi=B_\theta^\top B_\theta,
+ \qquad \operatorname{rank}(\nabla_\theta^2\Phi)\le N_m.
+\]
+Since $B_\theta$ has $N_m$ rows and $2N_m$ columns, this unregularized
+curvature is singular when both physical fields vary independently. With
+$\rho$ fixed and a nonsingular $H_{mm}$, the compressibility curvature is
+$H_{mm}^\top H_{mm}$ and its spectral condition number is
+$\operatorname{cond}_2(H_{mm})^2$. This fixed-density statement must not be
+read as a nonsingularity claim for joint inversion. In the same fixed
+coordinates, additional regularizers or constraints can change this
+degeneracy. A descent step for $\Phi$ need not decrease $J$. In fixed-density
+coordinates $-H_{mm}g$ is a curvature-weighted direction, whereas Newton's
+direction is $-H_{mm}^{-1}g$. For bounded $B_\theta$,
+$\nabla_\theta\Phi=O(\|g\|)$ and $\Phi=O(\|g\|^2)$; the derivative identity
+is exact and has no additional large-gradient remainder.
+
+\subsection{Forward step, source quadrature, and recording}
+Let $E$ replicate physical scalar fields into the absorbing padding. All
+operators below act on the active extended grid; the outer stencil halo of
+each wavefield is fixed at zero. The symbols $\kappa=1/m$ and $\rho$ in
+these operators denote the replicated fields. Set
+\[
+ K=\operatorname{diag}(\kappa),\quad R=\operatorname{diag}(\rho^{-1}),\quad
+ \mathcal R=\operatorname{diag}(R,R),\quad S_v=\operatorname{diag}(S_x,S_z).
+\]
+Let $G$ stack the two staggered pressure gradients and $D$ concatenate the
+velocity divergences. On the active zero-halo grid $D=-G^\top$.
+$S_x,S_z,S_p$ are fixed diagonal damping matrices.
+
+Put $h=\Delta t_{\rm int}$, $L=\Delta t_{\rm rec}/h$, and
+$M=\lfloor T_{\rm requested}/\Delta t_{\rm rec}\rfloor$, so that
+$N=ML=\texttt{nt}-1$ and the last recorded time is $M\Delta t_{\rm rec}$.
+There are $M+1$ recorded samples. For one shot, define the source quadrature
+\[
+ f_n=\begin{cases}
+  \Delta t_{\rm rec}s_k e_{\rm src},&n=kL,\quad 0\le k\le M,\\
+  0,&\text{otherwise},
+ \end{cases}
+ \qquad \widetilde p_n=p_n+Kf_n.
+\]
+The source vector $e_{\rm src}$ selects its grid node; no implicit cell-area
+normalization is added. With $p_0=v_0=0$ before the first kick, the substeps are
+\[
+ v_{n+1}=S_vv_n-h\mathcal R G\widetilde p_n,\qquad
+ p_{n+1}=S_p\widetilde p_n-hKDv_{n+1},\quad 0\le n<N,
+\]
+\[
+ d_k=P\widetilde p_{kL},\qquad 0\le k\le M.
+\]
+There is a source kick and recording at $n=N$, but no subsequent state step.
+Kicks use recording $\Delta t$, making their amplitude independent of internal
+subdivision. This is impulse quadrature for the sampled wavelet. The source
+sampling interval and spatial grid spacing must match the recording interval
+and simulation grid spacing, respectively. Injection and recording use separate
+kernel launches, preventing a race at co-located
+source/receiver nodes. Explicit receiver indices preserve ordering; the
+sampling transpose sums contributions at duplicated nodes.
+
+The source-free undamped interior has the leapfrog half-step interpretation.
+The exponential sponge update is a first-order integrating-factor treatment
+inside damped cells. Global second-order time accuracy cannot be inferred
+from the interior stencil, especially with sampled source kicks. These
+absorbing layers are sponges, not a perfectly matched or convolutional PML.
+The input \texttt{npml} sets the sponge thickness; disabling top damping does not impose
+a pressure-release free surface.
+
+\subsection{Fixed CFL and damping-aware subdivision}
+The fixed \nolinkurl{max_velocity}, denoted $v_b$ (default $6000$ m/s), sets
+damping and the step bound throughout an inversion. With unaveraged density
+it must bound $\sqrt{\max(\rho v_p^2)/\min\rho}$, rather than only
+$\max(v_p)$. Trials outside this bound are rejected. Neither damping nor the
+source/recording grids change with the trial model.
+
+For stencil coefficients $c_j$, define
+\[
+ \omega_b=2v_b\Bigl(\sum_j|c_j|\Bigr)
+       \sqrt{\Delta x^{-2}+\Delta z^{-2}}.
+\]
+The engines use a square grid, $\Delta x=\Delta z=\texttt{dh}$. The familiar
+undamped limit is $h\omega_b<2$. Strong sponge damping requires an additional
+restriction for this velocity-before-pressure update. On active cells let
+\[
+ s_v(h)=\min_{i,\alpha\in\{x,z\}}e^{-h\sigma_{\alpha,i}},\qquad
+ s_p(h)=\min_i e^{-h(\sigma_{x,i}+\sigma_{z,i})}.
+\]
+Both engines choose the smallest integer subdivision satisfying the $0.0006$ s
+step cap and
+\[
+ h\omega_b\le\gamma(1-10^{-6})
+             \sqrt{(1+s_v(h))(1+s_p(h))},\qquad
+ 0<\gamma=\text{CFL safety}\le1.
+\]
+Here CFL safety is \nolinkurl{cfl_safety} (default $0.9$). The small margin
+also excludes the equality limit at safety one. Applying the undamped bound
+alone can permit unstable updates under very strong damping.
+
+To see the origin of the restriction, use energy-scaled variables
+$\widehat p=K^{-1/2}p$, $\widehat v=\mathcal R^{-1/2}v$, and
+$Q=h\mathcal R^{1/2}GK^{1/2}$, for which $\|Q\|_2\le h\omega_b$. A source-free
+step becomes
+\[
+ \widehat v'=S_v\widehat v-Q\widehat p,\qquad
+ \widehat p'=S_p\widehat p+Q^\top\widehat v'.
+\]
+For diagonal damping factors in $[0,1]$, a sufficient strict stability
+condition is $\|Q\|_2^2<(1+s_v)(1+s_p)$. In a scalar mode the characteristic
+polynomial is
+$\lambda^2-(s_v+s_p-q^2)\lambda+s_vs_p$; at $\lambda=-1$ its boundary is
+$q^2=(1+s_v)(1+s_p)$. The chosen norm bound is conservative for the spatially
+varying matrices as well, rather than a mode-by-mode equality assumption.
+Indeed, for a nonreal eigenvalue $\lambda$ and eigenvector $(u,v)$ of this
+amplification matrix, inner products give
+$\|u\|^2=v^*S_vv$ and
+$|\lambda|^2\|v\|^2=u^*S_pu$, hence $|\lambda|\le1$.
+A real eigenvalue greater than one is excluded by the opposite signs of the
+two coupled equations. A real eigenvalue $\lambda=-r$, $r\ge1$, would require
+\[
+ \|Q\|_2^2\ge(r+s_v)(1+s_p/r)
+                  \ge(1+s_v)(1+s_p),
+\]
+which the strict bound excludes. Undamped divergence-free velocity modes may
+remain neutral; the bound is not a claim of strict decay of every mode.
+No derivative of a trial-dependent maximum or subdivision is omitted.
+
+\subsection{Discrete adjoint and complete physical gradients}
+Let $A$ be the source-free state step on $(p,v)$. The initial state is fixed,
+and the terminal future covector is $\lambda_{N+1}=0$. With
+$a_n=P^\top r_k$ for $n=kL$, and $a_n=0$ otherwise, the exact transpose is
+\[
+ q_{v,n}=\lambda_{v,n+1}-hD^\top K\lambda_{p,n+1},
+\]
+\[
+ \lambda_{p,n}=S_p\lambda_{p,n+1}
+                 -hG^\top\mathcal R q_{v,n}+a_n,\qquad
+ \lambda_{v,n}=S_vq_{v,n},\quad n=N,\ldots,0.
+\]
+Equivalently $\lambda_n=A^\top\lambda_{n+1}+(a_n,0)$. In particular
+$\lambda_{p,N}=P^\top r_M$ and $q_{v,N}=0$; no fictitious final propagation
+contributes. Here $r_k=\partial J/\partial d_k$ includes data processing.
+The cost utilities return its negative, and the public gradient wrapper
+reverses that sign once. Sampling transposes to raw scattering without an
+extra source-injection factor.
+
+The full extended-grid gradients, summed over shots, are
+\[
+ g_m^{\rm ext}=\sum_{\rm shots}\kappa^2
+ \left[h\sum_{n=1}^{N}\lambda_{p,n}(Dv_n)
+               -\sum_{n=0}^{N}\lambda_{p,n}f_n\right],
+\]
+\[
+ g_\rho^{\rm ext}\big|_m=\sum_{\rm shots}h\rho^{-2}
+             \sum_{n=0}^{N-1}q_{v,n}\mathbin{\cdot}G\widetilde p_n.
+\]
+All field products are pointwise; vector components are contracted only in
+$\mathbin{\cdot}$. The density correlation uses $q_v$, not $S_vq_v$. The
+$\lambda_{p,n}f_n$ term differentiates every source kick, including the final
+one. The propagation sum uses $n=1,\ldots,N$ because $v_0=0$.
+
+Set $g=E^\top g_m^{\rm ext}$ and $b=E^\top g_\rho^{\rm ext}|_m$. Then
+\[
+ \nabla_{v_p}J=-\frac{2g}{\rho_{\rm phys}v_p^3},\qquad
+ \nabla_\rho J\big|_{v_p}=b-\frac{g}{\rho_{\rm phys}^2v_p^2}.
+\]
+$E^\top$ sums padded sensitivities into physical edge cells. Cropping is not
+the transpose of edge replication. Source cells and physical boundaries
+therefore participate in the complete gradient.
+
+\subsection{Second-order chains and complete gradient of Phi}
+Each shot uses the same total weight $w=Eg$. Initialize $\mu_{-1}=0$ and put
+\[
+ q_{\mu,p,n}=w\kappa^2(hDv_n-f_n),\qquad
+ \mu_n=A\mu_{n-1}+(q_{\mu,p,n},0),\quad n=0,\ldots,N.
+\]
+Thus $\mu_0$ can be nonzero when the first source sample is nonzero. The
+state $(p_n,v_n)$ is checkpointed before its source kick, whereas $\mu_n$
+is checkpointed after its own pressure source. Its recorded tangent is
+$z_k=P\mu_{p,kL}$, including the current differentiated source kick.
+
+Apply the full data Hessian $C_{dd}$ to the complete traces $z$ before the
+backward chain. For $J=\tfrac12\|F(ad-d_{\rm obs})\|^2$ with fixed scalar
+gain $a$ and linear filter $F$, $C_{dd}=a^2F^\top F$. Instantaneous
+$P^\top P\mu_p$ is sufficient only for unfiltered unit-gain L2 data.
+The current drivers support L2 data curvature. Define
+$c_n=P^\top(C_{dd}z)_k$ at $n=kL$, zero otherwise. Starting from
+$\eta_{N+1}=0$, the second backward chain is
+\[
+ q_{\eta v,n}=\eta_{v,n+1}-hD^\top K\eta_{p,n+1},
+\]
+\[
+ \eta_{p,n}=S_p\eta_{p,n+1}-hG^\top\mathcal R q_{\eta v,n}+c_n,
+\]
+\[
+ \eta_{v,n}=S_vq_{\eta v,n}+hD^\top(\kappa^2w\lambda_{p,n}),
+ \qquad n=N,\ldots,0.
+\]
+The distributed velocity source is added after the transpose substeps.
+Define the intermediate forward velocity of the $\mu$ chain by
+$\chi_{v,n}=S_v\mu_{v,n}-h\mathcal R G\mu_{p,n}$. The complete extended
+second-order derivatives are
+\begin{align*}
+ h_m^{\rm ext}
+ &= -2\kappa w g_m^{\rm ext}
+ +\sum_{\rm shots}\kappa^2\left[
+     h\sum_{n=1}^{N}\eta_{p,n}Dv_n
+       -\sum_{n=0}^{N}\eta_{p,n}f_n\right]\\
+ &\quad+\sum_{\rm shots}h\kappa^2
+               \sum_{n=0}^{N-1}\lambda_{p,n+1}D\chi_{v,n},\\
+ h_\rho^{\rm ext}\big|_m
+ &=\sum_{\rm shots}h\rho^{-2}\sum_{n=0}^{N-1}
+       \left[q_{v,n}\mathbin{\cdot}G\mu_{p,n}
+              +q_{\eta v,n}\mathbin{\cdot}G\widetilde p_n\right].
+\end{align*}
+Folding and applying the same physical chain rules as above gives
+$\nabla_{v_p}\Phi$ and $\nabla_\rho\Phi|_{v_p}$, with $g,b$ replaced by
+$E^\top h_m^{\rm ext},E^\top h_\rho^{\rm ext}|_m$.
+
+The explicit coefficient derivative satisfies
+\[
+ E^\top[-2\kappa w g_m^{\rm ext}]=-2\kappa_{\rm phys}g^2.
+\]
+It is part of the exact Hessian action, not an optional higher-order
+correction. Omitting it at nonzero residuals generally changes the derivative.
+The \nolinkurl{include_explicit=False} path therefore requires zero residuals
+and is intended for compressibility-space Gauss--Newton sensitivity plots.
+Physical velocity--density GN products are computed independently as
+$J_\theta^\top C_{dd}J_\theta v$, with
+$J_\theta=\partial d/\partial\theta$, using tangent and adjoint solves.
+A direction transforms by the parameter Jacobian; a gradient covector
+transforms by its transpose. These operations are not interchangeable.
+
+Raw derivatives are used in objective-based optimizers. Smoothing or
+illumination balancing produces a search direction rather than the derivative
+of the stated objective and is rejected by those drivers. L-BFGS, nonlinear CG,
+steepest descent and joint time lapse apply positive \nolinkurl{grad_coeff}
+values through a coordinate change. Gauss--Newton uses physical-coordinate CG.
+
+\subsection{Checkpointing, cost, and verification}
+Checkpoints are stored in host RAM and replayed forward between stored times;
+OpenCL buffers hold current states on the selected device. \texttt{chpr=0}
+is forward-only. Three state fields are stored for conventional gradients;
+three additional $\mu$ fields are allocated for second-order work. Lower
+checkpoint density reduces stored states but enlarges the interval cache.
+Four distinct wavefield systems do not imply exactly twice the runtime:
+the implementation repeats forward/adjoint chains and incurs replay,
+transfers, and line-search trials.
+
+\nolinkurl{tests/test_physics.py} compares complete forward data and first-
+and second-order derivatives against independent double-precision autograd.
+It covers both stencil orders, multiple shots, source cells, padding,
+duplicate/co-located receivers, data filtering/gain, physical GN products,
+and the PyTorch interfaces. Strong-sponge regression checks cover the
+additional time-step restriction. Tests establish agreement for their
+configurations, not universal certification. Run the example notebooks to
+generate figures for the selected experiment and numerical settings.

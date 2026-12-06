@@ -1,0 +1,491 @@
+\documentclass[11pt]{article}
+\usepackage{amsmath,amssymb,amsfonts}
+\usepackage{bm}
+\usepackage{physics}
+\usepackage{geometry}
+\usepackage{mathtools}
+\usepackage{comment}
+\usepackage{booktabs}
+\usepackage{array}
+\usepackage{fancyhdr}
+\setlength{\headheight}{15pt}
+\usepackage[multiple, bottom]{footmisc} % must be loaded before hyperref
+\usepackage{hyperref}
+\usepackage{setspace}
+\usepackage{parskip}
+
+\geometry{margin=1in, headheight=14pt}
+\onehalfspacing
+
+\setlength{\footnotemargin}{0em} % Adds a margin to the footnote
+\setlength{\footnotesep}{1em}  % Sets the space between footnotes
+
+\pagestyle{fancy}
+\fancyhf{}
+\rhead{Gradient-Norm Objective Functional for Acoustic FWI}
+\cfoot{\thepage}
+
+\title{Gradient-Norm Objective Functional for Acoustic FWI \\
+First-Order, Velocity--Pressure Formulation with Inhomogeneous Density}
+\author{}
+\date{}
+
+\setlength{\emergencystretch}{3em}
+\begin{document}
+\maketitle
+
+\section{Introduction}
+
+I reformulate the gradient-norm-based objective functional for full waveform inversion using the \emph{first-order velocity--pressure acoustic wave equation with spatially variable density}. The goal is to derive the complete \emph{second-order adjoint system} required for the evaluation of the gradient of the new objective functional.
+
+%---------------------------------------------------------
+\section{Forward Problem: First-Order Acoustic System}
+
+\subsection{Model Parameters and State Variables}
+
+Let:
+\begin{itemize}
+  \item $\rho(\mathbf{x})$ denote the spatially varying density,
+  \item $c(\mathbf{x})$ denote the acoustic wave speed,
+  \item $\kappa(\mathbf{x}) = \rho(\mathbf{x})c^2(\mathbf{x})$ denote the bulk modulus,
+  \item $m(\mathbf{x}) = \kappa^{-1}(\mathbf{x})$ denote the compressibility.
+\end{itemize}
+
+The state variables are:
+\begin{itemize}
+  \item Particle velocity $\mathbf{v}(\mathbf{x},t) \in \mathbb{R}^2$,
+  \item Acoustic pressure $p(\mathbf{x},t) \in \mathbb{R}$.
+\end{itemize}
+
+%---------------------------------------------------------
+\subsection{Forward Equations}
+
+The first-order acoustic system is:
+
+\begin{equation}
+\boxed{
+\rho(\mathbf{x}) \, \partial_t \mathbf{v}(\mathbf{x}, t)
++ \nabla p(\mathbf{x}, t) = 0
+}
+\qquad \text{(momentum conservation)}
+\end{equation}
+\begin{equation}
+\boxed{
+m(\mathbf{x}) \, \partial_t p(\mathbf{x}, t)
++ \nabla \cdot \mathbf{v}(\mathbf{x}, t)
+= s(\mathbf{x}, t)
+}
+\qquad \text{(mass conservation)}
+\end{equation}
+
+with initial conditions:
+\[
+\mathbf{v}(\mathbf{x}, 0) = 0, \qquad
+p(\mathbf{x}, 0) = 0,
+\]
+
+and suitable boundary conditions (e.g., free surface or absorbing).
+
+These are the standard \textbf{velocity–pressure} first-order acoustic equations (the acoustic analogue of the elastic velocity–stress formulation). This formulation is energetically symmetric and avoids second-order time derivatives, which is advantageous for heterogeneous density models.
+
+
+%---------------------------------------------------------
+\section{Conventional FWI Objective Functional}
+
+Let $P$ be the observation operator extracting pressure at receiver locations.
+The data misfit functional is:
+\begin{equation}
+J(m) = \frac{1}{2}\int_0^T \| Pp(\mathbf{x},t) - d(t) \|^2 \, dt.
+\end{equation}
+
+%---------------------------------------------------------
+\section{Adjoint-State Method}
+
+\subsection{Lagrangian}
+
+Introduce adjoint variables:
+\begin{itemize}
+  \item $\boldsymbol{\lambda}_v(\mathbf{x},t)$ for the velocity equation,
+  \item $\lambda_p(\mathbf{x},t)$ for the pressure equation.
+\end{itemize}
+
+The Lagrangian is:
+\begin{align}
+\mathcal{L} &=
+J - \underbrace{\int_0^T \int_\Omega
+\boldsymbol{\lambda}_v \cdot
+\left( \rho\,\partial_t \mathbf{v} + \nabla p \right)
+\, d\mathbf{x} \, dt}_{\textbf{Momentum Term}}
+\nonumber\\
+&\quad
+- \underbrace{\int_0^T \int_\Omega
+\lambda_p
+\left( m\,\partial_t p + \nabla\cdot\mathbf{v} - s \right)
+\, d\mathbf{x} \, dt}_{\textbf{Continuity Term}}.
+\end{align}
+
+%--------------------------------------------------------
+\subsection{Adjoint Equations}
+
+Taking variations with respect to $\mathbf{v}$ and $p$ and integrating by parts yields:
+
+\paragraph{Adjoint velocity equation}
+\begin{equation}
+\rho(\mathbf{x})\,\partial_t \boldsymbol{\lambda}_v
++ \nabla \lambda_p = 0.
+\end{equation}
+
+\paragraph{Adjoint pressure equation}
+\begin{equation}
+m(\mathbf{x})\,\partial_t \lambda_p
++ \nabla\cdot \boldsymbol{\lambda}_v
+= -P^\top (Pp - d)
+\end{equation}
+
+Final conditions:
+\begin{equation}
+\boldsymbol{\lambda}_v(\mathbf{x},T) = 0, \quad
+\lambda_p(\mathbf{x},T) = 0
+\end{equation}
+
+%---------------------------------------------------------
+\section{Conventional FWI Gradient}
+
+The model parameter $m$ appears only in the pressure equation. Denoting by
+$F_p \coloneqq m\,\partial_t p + \nabla\cdot\mathbf{v} - s$ the residual of the
+pressure (continuity) equation, its perturbation with respect to $m$ is
+\begin{equation}
+\delta F_p = \delta m\,\partial_t p.
+\end{equation}
+
+The conventional FWI gradient is:
+\begin{equation}
+g(\mathbf{x})
+=
+\nabla_m J(\mathbf{x})
+=
+-\int_0^T
+\lambda_p(\mathbf{x},t)\,\partial_t p(\mathbf{x},t)
+\, dt
+\end{equation}
+
+\paragraph{Note:}
+This is the first-order analogue of the familiar $\int \lambda\,\ddot u\,dt$ expression from second-order formulations.
+
+\begin{table}[h!]
+\centering
+\caption{Summary of Gradients}
+\label{tab:gradient_summary}
+\renewcommand{\arraystretch}{1.4}
+\begin{tabular}{|c|c|>{\raggedright\arraybackslash}p{6cm}|}
+\hline
+\textbf{Parameter} & \textbf{Formula} & \textbf{Meaning} \\
+\hline
+\textbf{Compressibility} $(m)$
+&
+$\displaystyle
+-\int_{0}^{T} \lambda_p \, \partial_t p \, dt
+$
+&
+Correlation of pressure rate and adjoint pressure.
+\\
+\hline
+\textbf{Velocity} $(c)$
+&
+$\displaystyle
+\frac{2}{\rho c^3}
+\int_{0}^{T} \lambda_p \, \partial_t p \, dt
+$
+&
+Scaled version of the compressibility gradient.
+\\
+\hline
+\textbf{Density} $(\rho)$
+&
+$\displaystyle
+\int_{0}^{T} \Bigl(
+-\boldsymbol{\lambda}_v \cdot \partial_t \mathbf{v}
++
+\frac{1}{\rho^2 c^2}
+\lambda_p \, \partial_t p
+\Bigr) dt
+$
+&
+Combines contributions from particle acceleration and pressure changes.
+\\
+\hline
+\end{tabular}
+\end{table}
+
+These are continuous gradient expressions; the discrete source, padding, and damping conventions are specified in Section~\ref{sec:discrete-contract}.
+
+%---------------------------------------------------------
+\section{Gradient-Norm Objective Functional}
+
+Define the new objective functional:
+\begin{equation}
+\Phi(m)
+=
+\frac{1}{2}\int_\Omega g(\mathbf{x})^2 \, d\mathbf{x}.
+\end{equation}
+
+A zero value of $\Phi$ implies stationarity of $J$ in the selected compressibility block. A stationary point of $\Phi$ need not have zero $g$ when the Hessian is singular, and stationarity alone does not establish data fit.
+
+%---------------------------------------------------------
+\section{Second-Order Lagrangian}
+
+To compute $\nabla_m \Phi$, we introduce second-order adjoint variables:
+\begin{itemize}
+  \item $(\boldsymbol{\eta}_v, \eta_p)$ for the forward equations,
+  \item $(\boldsymbol{\mu}_v, \mu_p)$ for the adjoint equations.
+\end{itemize}
+
+The Lagrangian is:
+\begin{align}
+\mathcal{L}_\Phi
+&=
+\Phi(m)
+- \langle \boldsymbol{\eta}_v,\rho\partial_t \mathbf{v} + \nabla p \rangle
+- \langle \eta_p, m\partial_t p + \nabla\cdot\mathbf{v} - s \rangle
+\nonumber\\
+&\quad
+- \langle \boldsymbol{\mu}_v,\rho\partial_t \boldsymbol{\lambda}_v + \nabla \lambda_p \rangle
+- \langle \mu_p, m\partial_t \lambda_p + \nabla\cdot\boldsymbol{\lambda}_v + P^\top(Pp-d) \rangle.
+\end{align}
+
+%---------------------------------------------------------
+\section{Variation of the Gradient}
+
+Recall:
+\begin{equation}
+g(\mathbf{x}) = -\int_0^T \lambda_p\,\partial_t p \, dt.
+\end{equation}
+
+Its variation is:
+\begin{align}
+\delta g
+&=
+-\int_0^T
+\left(
+\delta\lambda_p\,\partial_t p
++ \lambda_p\,\partial_t \delta p
+\right) dt
+\nonumber\\
+&=
+-\int_0^T
+\left(
+\delta\lambda_p\,\partial_t p
+- \partial_t \lambda_p\,\delta p
+\right) dt,
+\end{align}
+where integration by parts in time has been used; the boundary term
+$\bigl[\lambda_p\,\delta p\bigr]_0^T$ vanishes because $\lambda_p(\mathbf{x},T)=0$
+(terminal condition) and $\delta p(\mathbf{x},0)=0$ (fixed initial condition).
+
+Therefore:
+\begin{align}
+\frac{\delta \Phi}{\delta p}
+&= g(\mathbf{x})\,\partial_t \lambda_p,
+\\
+\frac{\delta \Phi}{\delta \lambda_p}
+&= -g(\mathbf{x})\,\partial_t p.
+\end{align}
+
+%---------------------------------------------------------
+\section{Gradient of the New Objective Functional}
+
+Only explicit dependence on $m$ remains. With
+$F_p \coloneqq m\,\partial_t p + \nabla\cdot\mathbf{v} - s$ the residual of the forward
+pressure equation and
+$A_p \coloneqq m\,\partial_t \lambda_p + \nabla\cdot\boldsymbol{\lambda}_v + P^\top(Pp-d)$
+the residual of the adjoint pressure equation,
+\begin{equation}
+\delta F_p = \delta m\,\partial_t p,
+\quad
+\delta A_p = \delta m\,\partial_t \lambda_p.
+\end{equation}
+
+Thus, the gradient of $\Phi$ is:
+\begin{equation}
+\boxed{
+\nabla_m \Phi(\mathbf{x})
+=
+-\int_0^T
+\left[
+\eta_p(\mathbf{x},t)\,\partial_t p(\mathbf{x},t)
++
+\mu_p(\mathbf{x},t)\,\partial_t \lambda_p(\mathbf{x},t)
+\right] dt
+}
+\end{equation}
+
+\section{Summary of First-Order 2D Acoustic Wave Equations for FWI}
+
+\subsection*{\underline{Forward Problem (State Equations)}}
+These equations simulate the wave propagation.
+
+\begin{itemize}
+    \item \textbf{Momentum Equation:}
+    \begin{equation}
+        \rho(\mathbf{x}) \frac{\partial \mathbf{v}}{\partial t} + \nabla p = 0
+    \end{equation}
+
+    \item \textbf{Continuity Equation:}
+    \begin{equation}
+        m(\mathbf{x}) \frac{\partial p}{\partial t} + \nabla \cdot \mathbf{v} = s(t)\delta(\mathbf{x}-\mathbf{x}_s)
+    \end{equation}
+
+    \item \textbf{Initial Conditions:}
+    \begin{equation}
+        p(\mathbf{x}, 0) = 0, \quad \mathbf{v}(\mathbf{x}, 0) = \mathbf{0}
+    \end{equation}
+\end{itemize}
+
+\subsection*{\underline{First-Order Adjoint System (Standard FWI)}}
+Used to minimize the data misfit $J = \frac{1}{2} \| Pp - d \|^2$. Solved backward in time from $t=T$ to $0$.
+
+\begin{itemize}
+    \item \textbf{Adjoint Momentum:}
+    \begin{equation}
+        \rho(\mathbf{x}) \frac{\partial \boldsymbol{\lambda}_v}{\partial t} + \nabla \lambda_p = 0
+    \end{equation}
+
+    \item \textbf{Adjoint Continuity:}
+    \begin{equation}
+        m(\mathbf{x}) \frac{\partial \lambda_p}{\partial t} + \nabla \cdot \boldsymbol{\lambda}_v = -\sum_{r} \left(p - d_{\text{obs}}\right) \delta(\mathbf{x}-\mathbf{x}_r)
+    \end{equation}
+
+    \item \textbf{Terminal Conditions:}
+    \begin{equation}
+        \lambda_p(\mathbf{x}, T) = 0, \quad \boldsymbol{\lambda}_v(\mathbf{x}, T) = \mathbf{0}
+    \end{equation}
+\end{itemize}
+
+\subsubsection*{Gradients for Standard FWI ($J$)}
+\begin{itemize}
+    \item \textbf{Compressibility ($m$):}
+    \begin{equation}
+        \nabla_m J = -\int_0^T \lambda_p \frac{\partial p}{\partial t} dt
+    \end{equation}
+
+    \item \textbf{Density ($\rho$):}
+    \begin{equation}
+        \nabla_\rho J = -\int_0^T \boldsymbol{\lambda}_v \cdot \frac{\partial \mathbf{v}}{\partial t} dt + \frac{1}{\rho^2 c^2} \int_0^T \lambda_p \frac{\partial p}{\partial t} dt
+    \end{equation}
+
+    \item \textbf{Velocity ($c$):}
+    \begin{equation}
+        \nabla_c J = \frac{2}{\rho c^3} \int_0^T \lambda_p \frac{\partial p}{\partial t} dt
+    \end{equation}
+\end{itemize}
+
+\subsection*{\underline{Second-Order Adjoint System (Gradient-Norm Minimization)}}
+
+Used to minimize the norm of the gradient $\Phi = \frac{1}{2} \| \nabla_m J \|^2$. This requires solving \textbf{two additional systems}.
+
+\subsubsection*{A. Second-Order Adjoint for Adjoint Variables ($\mu$)}
+Solved \textbf{forward in time} (from $t=0$ to $T$).
+
+\begin{itemize}
+    \item \textbf{Momentum ($\mu$):}
+    \begin{equation}
+        \rho(\mathbf{x}) \frac{\partial \boldsymbol{\mu}_v}{\partial t} + \nabla \mu_p = 0
+    \end{equation}
+
+    \item \textbf{Continuity ($\mu$):}
+    \begin{equation}
+        m(\mathbf{x}) \frac{\partial \mu_p}{\partial t} + \nabla \cdot \boldsymbol{\mu}_v = g(\mathbf{x}) \frac{\partial p}{\partial t}
+    \end{equation}
+    \textit{(Source term is the weighted time derivative of the forward pressure)}
+
+    \item \textbf{Initial Conditions:}
+    \begin{equation}
+        \mu_p(\mathbf{x}, 0) = 0, \quad \boldsymbol{\mu}_v(\mathbf{x}, 0) = \mathbf{0}
+    \end{equation}
+\end{itemize}
+
+\subsubsection*{B. Second-Order Adjoint for Forward Variables ($\eta$)}
+Solved \textbf{backward in time} (from $t=T$ to $0$).
+
+\begin{itemize}
+    \item \textbf{Momentum ($\eta$):}
+    \begin{equation}
+        \rho(\mathbf{x}) \frac{\partial \boldsymbol{\eta}_v}{\partial t} + \nabla \eta_p = 0
+    \end{equation}
+
+    \item \textbf{Continuity ($\eta$):}
+    \begin{equation}
+        m(\mathbf{x}) \frac{\partial \eta_p}{\partial t} + \nabla \cdot \boldsymbol{\eta}_v = \underbrace{-g(\mathbf{x}) \frac{\partial \lambda_p}{\partial t}}_{\text{Gradient Variation}} + \underbrace{P^\top P \mu_p}_{\text{Hessian Contribution}}
+    \end{equation}
+    \textit{(The $P^\top P\mu_p$ term supplies receiver-side data curvature;
+    the resulting sensitivity pattern depends on the model and acquisition.)}
+
+    \item \textbf{Terminal Conditions:}
+    \begin{equation}
+        \eta_p(\mathbf{x}, T) = 0, \quad \boldsymbol{\eta}_v(\mathbf{x}, T) = \mathbf{0}
+    \end{equation}
+\end{itemize}
+
+\subsection*{\underline{Gradients for Second-Order Objective ($\Phi$)}}
+
+These gradients tell you how to update parameters to minimize $\Phi$. They sum contributions from both the "Forward-like" field $\eta$ and "Adjoint-like" field $\mu$.
+
+\begin{itemize}
+    \item \textbf{Compressibility ($m$):}
+    \begin{equation}
+        \nabla_m \Phi = -\int_0^T \left( \eta_p \frac{\partial p}{\partial t} + \mu_p \frac{\partial \lambda_p}{\partial t} \right) dt
+    \end{equation}
+
+    \item \textbf{Density ($\rho$):}
+    \begin{equation}
+        \nabla_\rho \Phi = -\int_0^T \left( \boldsymbol{\eta}_v \cdot \frac{\partial \mathbf{v}}{\partial t} + \boldsymbol{\mu}_v \cdot \frac{\partial \boldsymbol{\lambda}_v}{\partial t} \right) dt + \frac{1}{\rho^2 c^2} \int_0^T \left( \eta_p \frac{\partial p}{\partial t} + \mu_p \frac{\partial \lambda_p}{\partial t} \right) dt
+    \end{equation}
+
+    \item \textbf{Velocity ($c$):}
+    \begin{equation}
+        \nabla_c \Phi = \frac{2}{\rho c^3} \int_0^T \left( \eta_p \frac{\partial p}{\partial t} + \mu_p \frac{\partial \lambda_p}{\partial t} \right) dt
+    \end{equation}
+\end{itemize}
+
+%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%%
+
+\subsection*{\underline{Summary of Time Directions}}
+
+\begin{table}[h!]
+\centering
+\begin{tabular}{|c|c|c|}
+\hline
+Wavefield & Meaning & Time Direction \\
+\hline
+\( p, \mathbf{v} \) (Forward) & The actual wave & Forward (\( 0 \to T \)) \\
+\hline
+\( \mu \) (Second-order Adjoint 1) & “Adjoint of the Adjoint” & Forward (\( 0 \to T \)) \\
+\hline
+\( \lambda \) (Adjoint) & Data Misfit Error & Backward (\( T \to 0 \)) \\
+\hline
+\( \eta \) (Second-order Adjoint 2) & “Adjoint of the Forward” & Backward (\( T \to 0 \)) \\
+\hline
+\end{tabular}
+\end{table}
+
+\begin{itemize}
+    \item \textbf{Source Terms by System}:
+    \begin{itemize}
+        \item \textbf{Forward} $(p, \mathbf{v})$: $s(t)\,\delta(\mathbf{x}-\mathbf{x}_s)$ \quad (source wavelet)
+        \item \textbf{Adjoint} $(\lambda)$: $-\sum_r (p - d_{\text{obs}})\,\delta(\mathbf{x}-\mathbf{x}_r)$ \quad (data residual)
+        \item \textbf{Second-Order Adjoint} $(\mu)$: $g(\mathbf{x})\,\dfrac{\partial p}{\partial t}$ \quad (gradient $\times$ time derivative of forward pressure)
+        \item \textbf{Second-Order Adjoint} $(\eta)$: $-g(\mathbf{x})\,\dfrac{\partial \lambda_p}{\partial t} + P^\top P\mu_p$ \quad (gradient variation + Hessian contribution)
+    \end{itemize}
+\end{itemize}
+
+%---------------------------------------------------------
+\input{discrete_implementation.tex}
+
+\section{Conclusion}
+
+The derived second-order adjoint system rigorously accounts for
+the first-order velocity--pressure physics and heterogeneous density.
+The resulting gradient incorporates true second-order information
+about the conventional FWI objective.
+
+\end{document}
