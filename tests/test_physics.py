@@ -516,6 +516,72 @@ def test_reused_autograd_bridge_retains_each_forward_source(experiment):
         np.testing.assert_array_equal(engine.src.w, current_wavelet)
 
 
+@pytest.fixture
+def small_survey(opencl_config):
+    config = dict(
+        **opencl_config,
+        t=0.02,
+        dt=0.002,
+        dh=10.0,
+        sdo=4,
+        npml=5,
+        sd=1.5,
+        max_velocity=2500.0,
+    )
+    source = Source(np.array([[30.0, 40.0], [50.0, 60.0]]), 10.0, 0.002)
+    source.delta()
+    source.w *= 1e-6
+    receivers = np.array([[30.0, 40.0], [40.0, 40.0], [50.0, 60.0]])
+    data = np.arange(11 * 3 * 2, dtype=np.float32).reshape(11, 3, 2)
+    return data, config, source, receivers, (18, 20)
+
+
+@pytest.mark.parametrize("vintage", ["baseline", "monitor"])
+@pytest.mark.parametrize("axes", [(0, 1), (1, 2)])
+def test_reject_misordered_gather_axes(small_survey, vintage, axes):
+    from pyfwi_acoustic.tlfwi import TimeLapse
+
+    data, config, source, receivers, shape = small_survey
+    # Both permutations have the right element count but assign samples incorrectly.
+    wrong = data.swapaxes(*axes)
+    baseline, monitor = (wrong, data) if vintage == "baseline" else (data, wrong)
+    with pytest.raises(ValueError, match="shape"):
+        TimeLapse(baseline, monitor, config, source, receivers, shape, 0, 15)
+
+
+def test_adjoint_residuals_follow_the_acquisition_axes(small_survey):
+    data, config, source, receivers, shape = small_survey
+    wave = WavePropagator(config, source, receivers, shape, chpr=15)
+    wave.forward_modeling(dict(vp=np.full(shape, 1800.0), rho=np.full(shape, 1650.0)))
+    traces = np.concatenate([data[:, :, 0], data[:, :, 1]], axis=1)
+    weight = wave.gradient(traces)["vp"]
+    for gradient, args in ((wave.gradient, ()), (wave.gradient_second_order, (weight,))):
+        with pytest.raises(ValueError, match="shape"):
+            gradient({"p": data.swapaxes(1, 2)}, *args)
+        expected = gradient({"p": traces}, *args)
+        actual = gradient({"p": data}, *args)
+        for name in ("vp", "rho"):
+            np.testing.assert_allclose(actual[name], expected[name], rtol=1e-6)
+
+
+@pytest.mark.parametrize("layout", ["2d", "3d"])
+def test_double_difference_preserves_shot_order_and_gain(small_survey, layout):
+    from pyfwi_acoustic.tlfwi import TimeLapse
+
+    data, config, source, receivers, shape = small_survey
+    config["seismogram_shape"] = layout
+    model = dict(vp=np.full(shape, 1800.0), rho=np.full(shape, 1650.0))
+    traces = np.concatenate([data[:, :, 0], data[:, :, 1]], axis=1)
+    tl = TimeLapse(data, {"p": 2 * traces}, config, source, receivers, shape, 0, 15)
+    np.testing.assert_array_equal(tl.b_dobs["p"], traces)
+    reference = tl.forward_modeling(model)["p"]
+    if layout == "3d":
+        reference = np.concatenate([reference[:, :, 0], reference[:, :, 1]], axis=1)
+    # Zero iterations isolate the composite observation from model updates.
+    tl(model, iter=0, freqs=[None], tl_method="dd", n_params=2, k_0=1, k_end=3)
+    np.testing.assert_allclose(tl.inv_obj.d_obs["p"], traces + config["sd"] * reference)
+
+
 def test_all_time_lapse_strategies_return_changes(experiment, opencl_config):
     from pyfwi_acoustic.tlfwi import TimeLapse
 

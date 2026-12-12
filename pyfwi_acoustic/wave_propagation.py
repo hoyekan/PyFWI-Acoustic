@@ -287,6 +287,25 @@ class WavePreparation:
         """Map internal step index to external sample index."""
         return t // self.dt_scale
 
+    def _pressure_traces(self, values):
+        """Check acquisition axes before grouping each shot's receiver traces."""
+        flat_shape = (self.nt_ext, self.nr * int(self.ns))
+        if values.shape == flat_shape:
+            return values
+        gather_shape = (self.nt_ext, self.nr, int(self.ns))
+        if values.shape != gather_shape:
+            raise ValueError(
+                f"Pressure data must have shape {flat_shape} (time, traces) or "
+                f"{gather_shape} (time, receivers, shots), got {values.shape}."
+            )
+        return values.reshape(flat_shape, order="F")
+
+    def _prepare_gather(self, data, scale=1.0):
+        """Return scaled pressure data in the internal 2D trace layout."""
+        gather = prepare_residual(data, scale)
+        gather["p"] = self._pressure_traces(gather["p"])
+        return gather
+
     # -----------------
     # Geometry helpers
     # -----------------
@@ -670,13 +689,7 @@ class WavePreparation:
         # Prepare residual data for GPU processing
         # --------------------------------------------------
 
-        values = np.asarray(res["p"])
-        if values.ndim == 3:
-            values = values.reshape((values.shape[0], -1), order="F")
-        if values.shape != (self.nt_ext, self.nr * self.ns):
-            raise ValueError(
-                f"Residual must have shape {(self.nt_ext, self.nr * self.ns)}."
-            )
+        values = self._pressure_traces(np.asarray(res["p"]))
         if it_ext < 0 or it_ext >= values.shape[0]:
             return
 
@@ -1281,12 +1294,11 @@ class WavePropagator(WavePreparation):
                 "Run forward_modeling with chpr > 0 before computing gradients."
             )
         self.backward_show = show
-        self.adjoint_buffer_preparing()
-
         # State-adjoint convention: the transpose kernels propagate lambda = dJ/dp,
         # so the injected source must be dJ/dp = (d_est - d_obs) = -res.
         # Callers pass res = d_obs - d_est (CostFunction convention); negate here.
-        res = prepare_residual(res, -1.0)
+        res = self._prepare_gather(res, -1.0)
+        self.adjoint_buffer_preparing()
 
         if show:
             self.initial_wavefield_plot({"vp": self.vp}, plot_type="Backward")
@@ -1487,6 +1499,7 @@ class WavePropagator(WavePreparation):
         if np.iscomplexobj(g_conventional_vp):
             raise ValueError("Gradient weights must be real-valued.")
 
+        res = self._prepare_gather(res, -1.0)
         self.adjoint_buffer_preparing()
         self.second_order_buffer_preparing()
         for field in ("mup", "muvx", "muvz"):
@@ -1514,7 +1527,6 @@ class WavePropagator(WavePreparation):
         weight = (g_m / scale).astype(np.float32)
         # Edge replication is the transpose of folding extended-grid gradients.
         weight = expand_model(weight, self.tnz, self.tnx, self.npml)
-        res = prepare_residual(res, -1.0)
         self.kernel_MakeGradZero_SO(
             self.queue, (self.tnz, self.tnx), None, self.G_SO_b, self.Grho_SO_b
         )

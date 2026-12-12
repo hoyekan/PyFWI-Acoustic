@@ -59,13 +59,7 @@ class FWI(WavePropagator):
             raise ValueError(
                 "grad_coeff must contain finite positive coordinate preconditioners."
             )
-        self.d_obs = prepare_residual(d_obs)
-        if self.d_obs["p"].ndim == 3:
-            self.d_obs["p"] = self.d_obs["p"].reshape((self.nt_ext, -1), order="F")
-        if self.d_obs["p"].shape != (self.nt_ext, self.nr * self.ns):
-            raise ValueError(
-                "Observed data shape does not match the acquisition and recording times."
-            )
+        self.d_obs = self._prepare_gather(d_obs)
         self.n_elements = int(self.nz * self.nx)
         self.regularization = tools.Regularization(self.nx, self.nz, self.dh, self.dh)
         self.tv_properties = inpa.get("tv")
@@ -282,7 +276,7 @@ class FWI(WavePropagator):
         """Return the exact unregularized objective and its physical gradient."""
         old = self.vec2dict(np.array(m0, copy=True), self.nz, self.nx)
         model = self.model_to_dv(old, self.param_functions_args)
-        predicted = prepare_residual(self.forward_modeling(model), self.sd_scale)
+        predicted = self._prepare_gather(self.forward_modeling(model), self.sd_scale)
         cost, residual = tools.cost_seismic(
             predicted, self.d_obs, self.CF, fn=self.fn, freq=freq, order=3, axis=1
         )

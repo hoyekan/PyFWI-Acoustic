@@ -6,7 +6,6 @@ import timeit
 # Ensure these modules exist in your environment
 from . import fwi_tools as tools
 from .fwi import FWI
-from .processing import prepare_residual
 
 from ._numerics import MemoizeJac, validate_model
 
@@ -79,13 +78,7 @@ class TimeLapse:
         )
 
         self.b_dobs = copy.deepcopy(self.inv_obj.d_obs)
-        self.m_dobs = prepare_residual(m_dobs)
-        if self.m_dobs["p"].ndim == 3:
-            self.m_dobs["p"] = self.m_dobs["p"].reshape((self.nt_ext, -1), order="F")
-        if self.m_dobs["p"].shape != self.b_dobs["p"].shape:
-            raise ValueError(
-                "Baseline and monitor data must match the acquisition dimensions."
-            )
+        self.m_dobs = self.inv_obj._prepare_gather(m_dobs)
 
         # Ensure dimensions are standard python ints for slicing
         self.n_elements = int(self.nz * self.nx)
@@ -426,7 +419,7 @@ class TimeLapse:
 
         print("===== Inversion of baseline is done ======")
         d_ref = self.forward_modeling(model_b1, show=False)
-        d_ref = prepare_residual(d_ref, s=self.inv_obj.sd_scale)
+        d_ref = self.inv_obj._prepare_gather(d_ref, self.inv_obj.sd_scale)
 
         d_composit = tools.dict_summation(
             tools.dict_diff(self.m_dobs, self.b_dobs), d_ref

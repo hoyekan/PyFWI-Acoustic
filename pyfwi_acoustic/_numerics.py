@@ -133,9 +133,12 @@ class MemoizeJac:
             unchanged = all(np.array_equal(a, b) for a, b in zip(args, self.args))
         if self.x is not None and np.array_equal(self.x, x) and unchanged:
             return
-        self.x = np.array(x, copy=True)
-        self.args = tuple(np.array(arg, copy=True) for arg in args)
-        self.value, self.jac = self.fun(x, *args)
+        # A failed trial must never associate a new key with the previous result.
+        trial_x = np.array(x, copy=True)
+        trial_args = tuple(np.array(arg, copy=True) for arg in args)
+        value, jac = self.fun(x, *args)
+        self.x, self.args = trial_x, trial_args
+        self.value, self.jac = value, jac
 
     def __call__(self, x, *args):
         self.compute(x, *args)

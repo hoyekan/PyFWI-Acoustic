@@ -12,6 +12,10 @@ locally before using their figures.
   point-spread functions, and reflector/homogeneous controls, with explicit
   data-curvature weighting for the muted residuals.
 * ``marmousi_test.ipynb``: gradients and exploratory comparisons on local binaries.
+* ``marmousi_inversion.ipynb``: iterative velocity inversion on the same models,
+  comparing waveform and gradient-norm objectives, velocity errors, residuals,
+  timing and sensitivity to the starting model. See ``example/README.md`` for
+  the compute and review modes.
 * ``grad_pytorch.ipynb``: the OpenCL autograd bridge.
 * ``tlfwi_example_crosswell.ipynb``: cascaded time-lapse inversion.
 

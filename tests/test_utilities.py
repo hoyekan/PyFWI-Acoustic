@@ -122,6 +122,26 @@ def test_cache_includes_fixed_arguments():
     assert cached(np.ones(2), 2) == 4
 
 
+def test_failed_evaluation_does_not_cache_a_stale_cost_or_gradient():
+    calls = []
+
+    def objective(x, offset):
+        calls.append((x[0], offset))
+        if x[0] < 0 or offset < 0:
+            raise ValueError("Invalid trial")
+        return float(x @ x + offset), 2 * x
+
+    cached = MemoizeJac(objective)
+    valid = np.array([2.0])
+    assert cached(valid, 1) == 5
+    for x, offset in ((-valid, 1), (valid, -1)):
+        for evaluate in (cached, cached.derivative, cached):
+            with pytest.raises(ValueError, match="Invalid trial"):
+                evaluate(x, offset)
+    np.testing.assert_array_equal(cached.derivative(valid, 1), [4.0])
+    assert calls.count((2.0, 1)) == 1
+
+
 def test_cg_solves_multiple_eigenvalues():
     engine = object.__new__(NewtonFWI)
     engine.cg_maxiter = 10
