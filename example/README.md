@@ -7,15 +7,15 @@ Run these notebooks with `example/` as the working directory. See the
 | File | Purpose |
 | --- | --- |
 | [README.md](README.md) | Explains the example files, required inputs and execution conventions. |
-| [gradient_example.ipynb](gradient_example.ipynb) | Forward modeling and conventional objective gradients. |
+| [gradient_example.ipynb](gradient_example.ipynb) | Forward modelling and conventional objective gradients. |
 | [quick test.ipynb](quick%20test.ipynb) | Interactive gradient comparisons and entry points to the maintained derivative diagnostics. |
 | [fwi_example_surface.ipynb](fwi_example_surface.ipynb) | Surface-acquisition inversion using `vp.npy` and `vp_init.npy`. |
 | [fwi_example_crosswell.ipynb](fwi_example_crosswell.ipynb) | Synthetic crosswell acquisition, modeling and inversion. |
 | [sensitivity.ipynb](sensitivity.ipynb) | Conventional and compressibility-gradient-norm sensitivities, full versus Gauss-Newton actions, point-spread functions and homogeneous/reflector controls. |
 | [annotated.ipynb](annotated.ipynb) | Annotated sensitivity, point-spread and sponge/acquisition comparisons with their objective definitions. |
-| [marmousi_test.ipynb](marmousi_test.ipynb) | Larger Marmousi modeling, gradients and exploratory comparisons using the bundled raw velocity pair. |
+| [marmousi_test.ipynb](marmousi_test.ipynb) | Larger Marmousi modelling, gradients and exploratory comparisons using the bundled raw velocity pair. |
 | [marmousi_inversion.ipynb](marmousi_inversion.ipynb) | Full-grid inversion with five accepted velocity updates for each objective, model and residual maps, timing, memory and biased-start lag checks. |
-| [marmousi_benchmark.py](marmousi_benchmark.py) | Reproducible survey, optimizer, restart states, per-step diagnostics and CSV export. |
+| [marmousi_benchmark.py](marmousi_benchmark.py) | Reproducible survey, optimiser, restart states, per-step diagnostics and CSV export. |
 | [device_replay.py](device_replay.py) | Optional device-side interval storage for this example, with a comparison against host replay. |
 | [grad_pytorch.ipynb](grad_pytorch.ipynb) | The OpenCL propagation bridge within PyTorch and its first-derivative workflow. |
 | [deepwave_gradient_comparison.ipynb](deepwave_gradient_comparison.ipynb) | For each Louboutin and Deepwave two-layer velocity model, compare two first-order gradients (PyAcoustic/Deepwave dJ/dvp) and two second-order gradients (PyAcoustic/Deepwave dPhi/dvp) in four panels. Includes source-time alignment, explicit observation policies and finite-difference checks; conventional Hessian diagnostics are a separate optional appendix. |
