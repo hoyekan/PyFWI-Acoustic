@@ -9,6 +9,7 @@
 | [opencl_support.py](opencl_support.py) | Shared device enumeration and stable identity selection for the fixtures and installed-wheel probe. |
 | [test_opencl_selection.py](test_opencl_selection.py) | Broken/empty runtime regressions, strict requested-hardware failures, fallback selection, and hardware-independent versus numerical wheel-probe behavior. |
 | [test_physics.py](test_physics.py) | Independent propagation, conventional/gradient-norm derivative, tangent/Gauss-Newton, retained source/checkpoint state, PyTorch and simultaneous time-lapse checks. |
+| [test_audit_regressions.py](test_audit_regressions.py) | Density interpolation and its transpose, manufactured solution, sponge pulse, sampling, loss layouts, scaling, stopping and damaged restart cases. |
 | [test_utilities.py](test_utilities.py) | Padding/filter transposes, data losses, regularization, optimizer helpers, I/O, models and rock-physics limits. |
 | [test_inversion_regressions.py](test_inversion_regressions.py) | Gain/envelope derivatives, filtering defaults, trial constraints, regularization, time-lapse, model/display and autograd contracts. |
 | [test_ricker.py](test_ricker.py) | Source-wavelet checks. |
