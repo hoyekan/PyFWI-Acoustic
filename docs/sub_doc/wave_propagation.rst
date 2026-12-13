@@ -19,12 +19,21 @@ races; the final sample is recorded. Receiver coordinates are mapped explicitly,
 preserving order and supporting irregular or duplicate locations.
 
 ``max_velocity`` defaults to 6000 m/s and remains fixed throughout inversion.
-It bounds ``sqrt(max(rho*vp**2)/min(rho))`` for the current unaveraged density
-scheme. The internal interval is at most the stencil-dependent CFL bound
+It bounds ``sqrt(max(rho*vp**2)/min(rho))`` for both density sampling conventions. The internal interval is at most the stencil-dependent CFL bound
 with ``cfl_safety=0.9`` and at most 0.0006 s. Both engines further restrict
 the step using the damping factors: the undamped interior CFL alone can fail
 under strong sponge damping. Models exceeding the fixed bound
-are rejected. ``t`` is truncated to its last complete recording interval.
+are rejected. Time ratios within input rounding precision of a complete
+recording interval are snapped to that endpoint. Other partial intervals
+are truncated.
+
+The default ``density_sampling="node"`` uses the pressure-node density
+at the same array index as each velocity component.
+Set ``density_sampling="face"`` to average density between the two pressure
+nodes that share a velocity face. The tangent uses that same average, and
+the reverse pass distributes the sensitivity back to both nodes before
+folding padding. Averaging is second order for a smooth coefficient.
+The stencil order alone does not specify the accuracy at sharp interfaces.
 
 ``sdo`` is 4 or 8. ``npml`` defaults to 0; ``pmlR`` defaults to 1e-5.
 ``pml_dir`` is 0 (z), 1 (x), 2 (all sides), or 3 (all except top).
