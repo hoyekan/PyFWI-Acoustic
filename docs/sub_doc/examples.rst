@@ -1,8 +1,11 @@
 Examples and theory
 ===================
 
-Run example notebooks from ``example/`` after installing the package.
-Large Marmousi experiments are not quick CI tests and should be rerun 
+Run the examples from the project root or ``example/`` with the dependencies
+installed in the Jupyter kernel. The first code cell selects the local package
+and locates the example files. Restart the kernel if it has already imported
+the package from another folder.
+Large Marmousi experiments are not quick CI tests and should be rerun
 locally before using their figures.
 
 * ``gradient_example.ipynb``: conventional gradient workflow.
