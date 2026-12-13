@@ -199,12 +199,19 @@ def notebook_inputs(code, directory):
             and function.value.id in {"np", "numpy"}
             and function.attr in {"load", "fromfile"}
         )
+        if not numpy_reader:
+            continue
+        arg = call.args[0]
+        # The example setup defines HERE as the directory holding the notebook.
         if (
-            numpy_reader
-            and isinstance(call.args[0], ast.Constant)
-            and isinstance(call.args[0].value, str)
+            isinstance(arg, ast.BinOp)
+            and isinstance(arg.op, ast.Div)
+            and isinstance(arg.left, ast.Name)
+            and arg.left.id == "HERE"
         ):
-            path = (directory / call.args[0].value).resolve()
+            arg = arg.right
+        if isinstance(arg, ast.Constant) and isinstance(arg.value, str):
+            path = (directory / arg.value).resolve()
             if not path.is_file():
                 raise ValueError(f"Missing literal notebook input: {path}")
             paths.add(path)
