@@ -2,17 +2,21 @@
 
 Start Jupyter in the project root or `example/` and run the cells in order.
 The first code cell selects this project's `pyfwi_acoustic` package and sets
-`HERE` to the `example/` directory for inputs and figures. The kernel must
-have the dependencies installed. If it has already imported the package
+`HERE` to the `example/` directory. Notebooks that save figures create
+`example/plots/` automatically. Rerunning a plot cell replaces the PNG with
+the same name in that folder.
+
+The kernel must have the dependencies installed. If it has already imported the package
 from another folder, restart the kernel and run all cells.
 
 See the [Sphinx example guide](../docs/sub_doc/examples.rst) for the broader workflow and
 [the test guide](../tests/README.md) for independent verification.
 
-| File | Purpose |
+| File or folder | Purpose |
 | --- | --- |
 | [README.md](README.md) | Explains the example files, required inputs and execution conventions. |
 | [_notebook_setup.py](_notebook_setup.py) | Selects local imports and checks for modules loaded from another folder. |
+| `plots/` | PNG figures from `annotated.ipynb`, `marmousi_test.ipynb` and `sensitivity.ipynb`. |
 | [gradient_example.ipynb](gradient_example.ipynb) | Forward modelling and conventional objective gradients. |
 | [quick test.ipynb](quick%20test.ipynb) | Interactive gradient comparisons and entry points to the maintained derivative diagnostics. |
 | [fwi_example_surface.ipynb](fwi_example_surface.ipynb) | Surface-acquisition inversion using `vp.npy` and `vp_init.npy`. |
