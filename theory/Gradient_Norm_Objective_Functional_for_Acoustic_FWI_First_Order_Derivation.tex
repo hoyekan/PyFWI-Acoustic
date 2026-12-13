@@ -10,7 +10,7 @@
 \usepackage{fancyhdr}
 \setlength{\headheight}{15pt}
 \usepackage[multiple, bottom]{footmisc} % must be loaded before hyperref
-\usepackage{hyperref}
+\usepackage[hidelinks]{hyperref}
 \usepackage{setspace}
 \usepackage{parskip}
 
@@ -84,7 +84,12 @@ with initial conditions:
 p(\mathbf{x}, 0) = 0,
 \]
 
-and suitable boundary conditions (e.g., free surface or absorbing).
+and paired boundary conditions for which the forward and adjoint boundary
+terms cancel. A pressure-release surface imposes zero pressure there.
+For a dissipative boundary one must transpose the boundary update as well.
+We use the spatial $L^2$ pairing, receiver-wise time integrals and sufficiently
+regular fields for sampling and differentiation. An ideal point receiver
+represents the limit of a localized spatial average.
 
 These are the standard \textbf{velocity–pressure} first-order acoustic equations (the acoustic analogue of the elastic velocity–stress formulation). This formulation is energetically symmetric and avoids second-order time derivatives, which is advantageous for heterogeneous density models.
 
@@ -428,7 +433,13 @@ Solved \textbf{backward in time} (from $t=T$ to $0$).
 
 \subsection*{\underline{Gradients for Second-Order Objective ($\Phi$)}}
 
-These gradients tell you how to update parameters to minimize $\Phi$. They sum contributions from both the "Forward-like" field $\eta$ and "Adjoint-like" field $\mu$.
+The auxiliary field $\mu$ solves a forward initial-value problem and $\eta$
+solves a backward terminal-value problem. With the Lagrangian signs used
+here, $\mu$ is the negative state variation along $g$. The discrete
+implementation propagates the positive tangent of the state after source
+injection. The two conventions agree after the corresponding adjoint sign
+and normalization changes. The density derivative below holds velocity
+fixed and includes the momentum and compressibility contributions.
 
 \begin{itemize}
     \item \textbf{Compressibility ($m$):}
