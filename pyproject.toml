@@ -26,7 +26,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-marmousi = ["requests", "segyio"]
+marmousi = ["requests", "segyio", "psutil>=5.8"]
 torch = ["torch>=2.0"]
 matlab = [
     "hdf5storage>=0.2.2; python_version >= '3.10'",
