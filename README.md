@@ -1,18 +1,19 @@
 # PyFWI-Acoustic
 
-A Python research framework for 2D variable-density acoustic full waveform inversion (FWI), adapted from the elastic PyFWI architecture. 
-OpenCL performs wave propagation, discrete-adjoint derivatives have been implemented, tangent-linear modeling, 
-and the additional adjoint calculations for a compressibility-gradient-norm objective. Time-lapse (4D) inversion strategies and optional PyTorch interfaces are included.
+PyFWI-Acoustic is a Python framework for 2D variable-density acoustic full waveform inversion (FWI).
+OpenCL kernels perform wave propagation, tangent-linear modelling, discrete-adjoint calculations
+and the additional solves for the compressibility-gradient-norm objective.
+The package also supports time-lapse (4D) inversion and optional PyTorch interfaces.
 
 ## Research Objective
 
-The conventional objective is ``J = 0.5 * sum((d_pred - d_obs)**2)``. The research objective is ``Phi = 0.5 * sum(g_m**2)``, 
-where ``m = 1/(rho*vp**2)`` and ``g_m = dJ/dm`` at fixed density. Shot gradients are summed before taking this norm. 
-It contains the compressibility block only and depends on parameterization and the chosen discrete norm. 
-A zero value establishes compressibility-block stationarity; the independent density gradient can remain nonzero. 
-Minimizing Phi does not by itself establish good data fit or eliminate cycle skipping.
+The conventional objective is ``J = 0.5 * sum((d_pred - d_obs)**2)``. The research objective is ``Phi = 0.5 * sum(g_m**2)``,
+where ``m = 1/(rho*vp**2)`` and ``g_m = dJ/dm`` at fixed density. Shot gradients are summed before taking this norm.
+It contains the compressibility block only and depends on parameterisation and the chosen discrete norm.
+A zero value establishes compressibility-block stationarity; the independent density gradient can remain non-zero.
+Minimising Phi does not by itself establish a good data fit or eliminate cycle skipping.
 
-The detailed mathematical derivations and the exact discrete contract are in [theory/README.md](theory/README.md). 
+The detailed mathematical derivations and the exact discrete contract are in [theory/README.md](theory/README.md).
 The latter specifies source quadrature, padding, state-adjoint signs, data filtering, and the explicit coefficient derivative in the second-order calculation.
 
 File-purpose tables are available for the [examples](example/README.md),
@@ -21,7 +22,7 @@ File-purpose tables are available for the [examples](example/README.md),
 
 ## Installation
 
-Python 3.8+ and an OpenCL runtime are required. Install a driver/runtime for your GPU or a CPU OpenCL implementation such as PoCL, then:
+Python 3.8+ and an OpenCL runtime are required. Install an OpenCL driver for your GPU or a CPU OpenCL implementation such as PoCL. Then run the following commands.
 
 ```bash
 pip install -e .
@@ -63,19 +64,21 @@ recovered, costs = engine(initial_model, method='lbfgs', iter=[5],
     freqs=[20.], n_params=1, k_0=1, k_end=2)
 ```
 
-`objective_type='second_order'` selects Phi. Both public modules `fwi.py` and `fwi_second_order.py` export the same maintained FWI class. Optimizers are `lbfgs`, `cg`, and genuine steepest descent (`sd`). `GaussNewtonFWI` uses the joint physical velocity/density Jacobian. Returned histories contain terminal costs per band and optimized block. `n_params=2, k_0=1, k_end=3` updates both parameters together; `n_params=1, k_0=1, k_end=3` updates them sequentially.
+`objective_type='second_order'` selects Phi. Both public modules `fwi.py` and `fwi_second_order.py` export the same maintained FWI class. Optimisers are `lbfgs`, `cg`, and genuine steepest descent (`sd`). `GaussNewtonFWI` uses the joint physical velocity/density Jacobian. Returned histories contain terminal costs per band and optimised block. Inspect `optimizer_status` for termination, iterations, objective evaluations and any recovery after an infeasible SciPy result. Set a positive `exponential_tau` when using the exponential loss to keep pressure magnitudes in range. `n_params=2, k_0=1, k_end=3` updates both parameters together; `n_params=1, k_0=1, k_end=3` updates them sequentially.
 
 ## Numerical Conventions
 
-- Models use `(nz, nx)` arrays, velocity in m/s, density in $$\text{kg m}^{-3}$$, and a square grid with spacing `dh`. Pressure data use `{'p': array}`; 2D gathers are `(nt, nr*ns)`, with each shot contiguous, and 3D gathers are `(nt, nr, ns)`.
+- Models use `(nz, nx)` arrays, velocity in m/s, density in $$\text{kg m}^{-3}$$, and a square grid with spacing `dh`. Pressure data use `{'p': array}`; 2D gathers are `(nt_ext, nr*ns)`, with each shot contiguous, and 3D gathers are `(nt_ext, nr, ns)`.
 - Exact fourth/eighth-order staggered spatial coefficients are supported. The undamped interior has leapfrog time staggering. Exponential sponge damping is first-order in damped cells. The `npml` parameter sets the sponge thickness; `pml_dir=3` disables top damping and does not impose a pressure-release free surface.
 - Recording `dt` also samples the source. Source kicks use that recording interval, independently of internal subdivision. Injection and sampling are separate, and the final sample is recorded. Receiver ordering is explicit; irregular and duplicate locations are supported.
 - Each forward run retains its source samples for checkpoint replay, gradients and tangent products. Source edits take effect on the next forward run; a failed forward attempt invalidates its derivative state. Physical inputs and pressure data must be real-valued.
-- A fixed `max_velocity` bound (default 6000 m/s) sets damping and a conservative CFL subdivision. With the current unaveraged density discretization it must bound `sqrt(max(rho*vp**2)/min(rho))`. Both engines also enforce a damping-aware step bound; the undamped CFL alone can fail under strong sponge damping. Raise `max_velocity` explicitly for media exceeding its bound. Model perturbations do not change the numerical operator through an unmodeled velocity maximum.
+- The default `density_sampling="node"` uses the pressure-node density at each velocity array index. With `density_sampling="face"`, the solver averages the densities at the two pressure nodes adjacent to each velocity face. Forward, tangent, adjoint and gradient-norm calculations use the same convention. See the [Marmousi controls](example/README.md#iterative-marmousi-comparison).
+- The solver counts recording intervals within input rounding precision. `nt_ext` includes the initial sample. `nt` counts internal levels.
+- A fixed `max_velocity` bound (default 6000 m/s) sets damping and a conservative CFL subdivision. For either density sampling mode it must bound `sqrt(max(rho*vp**2)/min(rho))`. Both engines also enforce a damping-aware step bound; the undamped CFL alone can fail under strong sponge damping. Raise `max_velocity` explicitly for media exceeding its bound. Model perturbations do not change the numerical operator through an unmodelled velocity maximum.
 - Gradients include source sensitivities and the transpose of edge padding. Checkpoints and interval caches reside in host RAM. `chpr=0` is forward-only; positive values store a percentage of steps. Mu checkpoints are allocated only for second-order work. Low checkpoint density increases the interval replay cache.
-- Optimizers require raw derivatives: set `g_smooth=0` and `energy_balancing=False`. Positive `grad_coeff` values scale coordinates in L-BFGS, nonlinear CG, steepest descent and joint time lapse; Gauss-Newton uses physical-coordinate CG. Data gain `sd` is differentiated consistently. Default physical L-BFGS bounds preserve positive velocity/density; `bounds` can override them.
-- The second-order and Gauss-Newton drivers currently support L2 data curvature. Frequency filtering and gain enter both derivatives. Gauss-Newton does not assemble regularizer curvature. `include_explicit=False` requires zero residuals and is for compressibility-space GN sensitivity plots; physical parameter-direction products use `born_modeling` and the adjoint.
-- Native PyTorch forward modeling preserves tensor autograd and follows the same discretization. The custom OpenCL `torchfwi.Fwi` bridge preserves input device/dtype and supports first derivatives, including reused propagators; it does not support double backward.
+- Optimisers require raw derivatives. Set `g_smooth=0` and `energy_balancing=False`. Positive `grad_coeff` values scale coordinates in L-BFGS, nonlinear CG, steepest descent and joint time lapse; Gauss-Newton uses physical-coordinate CG. Data gain `sd` is differentiated consistently. Default physical L-BFGS bounds preserve positive velocity/density; `bounds` can override them.
+- The second-order and Gauss-Newton drivers currently support L2 data curvature. Frequency filtering and gain enter both derivatives. Gauss-Newton does not assemble regulariser curvature. `include_explicit=False` requires zero residuals and is for compressibility-space GN sensitivity plots; physical parameter-direction products use `born_modeling` and the adjoint.
+- Native PyTorch forward modelling preserves tensor autograd and follows the same discretisation. The custom OpenCL `torchfwi.Fwi` bridge preserves input device/dtype and supports first derivatives, including reused propagators; it does not support double backward.
 
 ## Time Lapse
 
@@ -105,7 +108,7 @@ The independent double-precision autograd checks cover both stencil orders, mult
 
 The source checker discovers files automatically, follows literal LaTeX dependencies, and checks notebook inputs and embedded Python examples. An optional JSON report records file hashes and explicit exclusions for generated directories.
 
-Run notebooks from `example/` to generate current figures. The large Marmousi examples are research experiments rather than quick CI tests. The propagation guide includes current implementation flowcharts for the shared FWI driver, exact source/recording order, forward checkpoint replay and complete gradient-norm derivative chains. Rebuild their PNG/SVG assets with `python tools/build_workflow_diagrams.py` before rebuilding the theory PDF.
+Run the [example notebooks](example/README.md) from the project root or `example/`. The first code cell selects the local package. The large Marmousi examples are research experiments rather than quick CI tests. The propagation guide includes current implementation flowcharts for the shared FWI driver, exact source/recording order, forward checkpoint replay and complete gradient-norm derivative chains. Rebuild their PNG/SVG assets with `python tools/build_workflow_diagrams.py` before rebuilding the theory PDF.
 
 ## Related Research Repositories
 
@@ -119,7 +122,7 @@ Run notebooks from `example/` to generate current figures. The large Marmousi ex
 
 The two time-reversal projects are separate local repositories; their GitHub URLs
 above are planned until publication. They have independent dependencies and tests.
-PyFWI-Acoustic has no runtime dependency on either project but use as a backend in [time-reversal-pyacoustic](https://github.com/hoyekan/time-reversal-pyacoustic).
+PyFWI-Acoustic has no runtime dependency on either project but is used as a backend in [time-reversal-pyacoustic](https://github.com/hoyekan/time-reversal-pyacoustic).
 
 ## Citation
 
@@ -127,6 +130,6 @@ See `CITATION.cff`. This framework builds on PyFWI, which should be cited alongs
 
 > Mardan, A., Giroux, B., & Fabien-Ouellet, G. (2023). PyFWI: A Python package for full-waveform inversion and reservoir monitoring. *SoftwareX*, 22, 101384. doi:10.1016/j.softx.2023.101384
 
-## License
+## Licence
 
-GPL-3.0 (see `LICENSE`). PyFWI-Acoustic is a derivative of [PyFWI](https://github.com/AmirMardan/PyFWI), which is distributed under GPL-3.0; this package therefore carries the same license.
+GPL-3.0 (see `LICENSE`). PyFWI-Acoustic is a derivative of [PyFWI](https://github.com/AmirMardan/PyFWI), which is distributed under GPL-3.0; this package therefore carries the same licence.
