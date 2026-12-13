@@ -12,7 +12,7 @@
 \usepackage{algorithm}
 \usepackage{algpseudocode}
 \usepackage{float} % for the [H] float specifier
-\usepackage{hyperref} % for clickable references
+\usepackage[hidelinks]{hyperref} % for clickable references
 \usepackage{cleveref} % for smart referencing
 \usepackage{array} % for better table formatting
 \geometry{a4paper, margin=1in}
@@ -60,7 +60,13 @@ This document provides a complete derivation of a proposed full waveform inversi
 \subsection{Motivation}
 Conventional FWI minimizes the data misfit $J(\mb{m})$ subject to wave equation constraints. However, $J(\mb{m})$ often suffers from local minima due to cycle-skipping, especially with limited frequency content or poor initial models.
 
-The proposed approach introduces a proposed objective function $\Phi(\mb{m}) = \frac{1}{2}\|\grad_{\mb{m}} J(\mb{m})\|^2$, which minimizes the \textbf{\underline{norm of the FWI gradient}}. This changes the optimization landscape and may provide better convergence properties, particularly in ill-posed regions with poor seismic illumination.
+We study $\Phi(m)=\frac12\|\nabla_m J(m)\|^2$ in a fixed model metric.
+Assume a twice continuously differentiable reduced misfit and compatible
+initial and boundary data. Use the spatial $L^2$ pairing for model fields
+and the sum of time integrals for receiver traces. Point receivers denote
+bounded sampling on sufficiently regular fields or spatially averaged measurements.
+Whether descent on $\Phi$ improves data fit or recovers weakly illuminated
+features requires independent numerical tests.
 
 \subsection{Key Idea}
 Instead of directly minimizing the data misfit:
@@ -269,7 +275,9 @@ With terminal conditions $\lambda(\mb{x}, T) = 0$ and $\dot{\lambda}(\mb{x}, T) 
 \subsubsection{Gradient Equation}
 \textbf{Variation with respect to \texorpdfstring{$m$}{m}:} at the point where the state and adjoint
 equations are satisfied, the reduced gradient equals the partial variation of the
-Lagrangian (it is \emph{not} set to zero -- it vanishes only at convergence):
+Lagrangian. This gradient can vanish at maxima and saddles. At a constrained
+minimum its projection onto feasible directions must satisfy the first-order
+optimality condition.
 \begin{equation}
 \label{eq:gradient_deriv}
 \nabla_m J = \frac{\delta \mc{L}}{\delta m} = (D_mF)^*\lambda
@@ -556,7 +564,7 @@ iterative solution is required -- the total cost remains two additional distinct
 \begin{itemize}
 \item Seeks models where the conventional gradient vanishes
 \item Implicitly incorporates second-order (curvature) information through the Hessian
-\item May have different local minima structure
+\item Retains every unconstrained stationary point of $J$ as a global minimum of $\Phi$
 \item Four distinct wavefield systems (forward, adjoint, two meta-adjoints), versus two for conventional FWI; replay adds work
 \end{itemize}
 
@@ -567,7 +575,7 @@ The gradient $\nabla_m \Phi = H g$ where $H$ is the Hessian of $J$. This means:
 \item The search direction is Hessian-weighted
 \item Automatically incorporates curvature information
 \item Uses $-Hg$, whereas Newton uses $-H^{-1}g$; these generally have different conditioning
-\item May converge faster in certain regimes
+\item Compare convergence using common data errors, model errors and computational budgets
 \end{itemize}
 
 \section{Computational Implementation}
@@ -653,7 +661,11 @@ As shown in Section~\ref{sec:hessian_relationship}, the gradient of $\Phi$ satis
 \]
 where $H = \nabla_m^2 J$ is the Hessian of the conventional objective.
 
-This relationship reveals that minimizing $\Phi$ is equivalent to seeking stationary points of $J$ weighted by local curvature.
+A decrease in $\Phi$ need not decrease $J$. For $J(x)=(x^2-1)^2/2$,
+$x=0$ maximizes $J$ locally but minimizes $\Phi$ globally, just like $x=\pm1$.
+Even a positive local minimum of $\Phi$ is possible. For
+$J(x)=(1+x-x^2/2+x^3)^2/2$ we have $J'(0)=1$, $J''(0)=0$ and
+$J'''(0)=3$. Hence $\Phi(0)=1/2$, $\Phi'(0)=0$ and $\Phi''(0)=3$.
 
 \subsection{Convergence Properties}
 
@@ -664,10 +676,10 @@ This relationship reveals that minimizing $\Phi$ is equivalent to seeking statio
 \item Critical points of $\Phi$ coincide with critical points of $J$ when $H$ is invertible
 \end{itemize}
 
-\textbf{Potential Advantages:}
+\textbf{Interpretation and limits}
 \begin{itemize}
-\item Different objective landscape may avoid certain local minima
-\item Hessian weighting may emphasize well-constrained model parameters
+\item Attraction basins can change. The objective alone cannot guarantee escape from cycle skipping.
+\item In a quadratic problem, curvature weighting scales each error component by the squared eigenvalue. A weakly illuminated component can become even less visible.
 \item Curvature changes the weighting; it is not a substitute for an explicit regularization term
 \end{itemize}
 
@@ -784,11 +796,13 @@ While the relationship $\nabla \Phi = H \mathbf{g}$ is exact mathematically:
 \begin{itemize}
     \item In practice, numerical discretization introduces approximation errors
     \item The wave-based computation assumes exact solutions of PDE constraints
-    \item The identity $\nabla\Phi=H^\top g$ is exact for differentiable discrete objectives; it has no additional large-gradient remainder
-    \item The symmetry $H^\top = H$ holds exactly only for exact derivatives
+\item The chain rule gives $\nabla\Phi=H^\top g$ for differentiable $g$. A $C^2$ misfit suffices for Hessian symmetry.
+\item Verify the discrete tangent and adjoint against the same source, timestep and sampling conventions.
 \end{itemize}
 
-Nevertheless, this relationship provides the theoretical foundation for understanding why minimizing $\Phi$ may yield improved convergence properties compared to conventional FWI.
+Assess convergence with independent velocity and residual diagnostics.
+At $g=0$ the fixed-coordinate curvature is $H^\top H$. For invertible $H$
+its spectral condition number is $\operatorname{cond}_2(H)^2$.
 
 \input{discrete_implementation.tex}
 
