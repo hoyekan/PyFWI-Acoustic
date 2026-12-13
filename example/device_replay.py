@@ -13,6 +13,8 @@ def _row_major_launch(kernel):
     def launch(queue, size, local, *args):
         if len(size) == 1:
             return kernel(queue, size, local, *args)
+        # Map dimension 0 to adjacent x samples in each row. The kernels guard
+        # the extra work items needed to fill the last 32 x 4 work-group.
         nz, nx = map(int, size)
         return kernel(queue, ((nx + 31) // 32 * 32, (nz + 3) // 4 * 4), (32, 4), *args)
 
@@ -29,6 +31,8 @@ class DeviceReplay(WavePropagator):
             "const int i = get_global_id(0)",
             "const int j = get_global_id(1)",
         )
+        # The axis swap must match _row_major_launch in every 2D kernel.
+        # Reject an unfamiliar source layout before rewriting any indices.
         if any(
             not src.count(depth)
             or src.count(depth) != src.count(width)
@@ -52,6 +56,8 @@ class DeviceReplay(WavePropagator):
 
     def _slots_for(self, name):
         if name not in self._slots:
+            # Checkpoint gaps can differ by one step. Reserve both endpoints of
+            # the longest interval and reuse these buffers across shots.
             count = int(np.diff(self.chp).max()) + 1
             self._slots[name] = [
                 cl.Buffer(self.ctx, cl.mem_flags.READ_WRITE, size=int(self.p_b.size))
@@ -65,8 +71,11 @@ class DeviceReplay(WavePropagator):
         if second:
             fields += ("mup", "muvx", "muvz")
         cache = {f: self._slots_for(f) for f in fields}
+        # Sparse checkpoints stay on the host. Load the left endpoint once,
+        # then keep each reconstructed state on the device for the reverse loop.
         self._checkpoint_load(shot, int(np.searchsorted(self.chp, left)), fields)
         for index, step in enumerate(range(left, right + 1)):
+            # Save the state before source injection, as in the forward pass.
             for field in fields:
                 cl.enqueue_copy(
                     self.queue, cache[field][index], self._buffer_from_field_name(field)
@@ -77,6 +86,7 @@ class DeviceReplay(WavePropagator):
                 self._WavePropagator__injSrc(np.int32(step // self.dt_scale), shot)
             self._WavePropagator__update_fwd(np.int32(1))
             if second:
+                # The second-order field mu needs the updated velocity at step + 1.
                 self._mu_step(np.int32(1))
                 self._mu_source(shot, step + 1)
         return cache
@@ -88,13 +98,15 @@ class DeviceReplay(WavePropagator):
         return self._replay(s, t0, t1, True)
 
     def _copy_host_field_to_device(self, name, value):
+        # The inherited reverse loop uses this hook for both replay buffers
+        # and ordinary host arrays. Keep buffer-to-buffer copies on the device.
         if isinstance(value, cl.Buffer):
             cl.enqueue_copy(self.queue, self._buffer_from_field_name(name), value)
         else:
             super()._copy_host_field_to_device(name, value)
 
 
-def verify_replay(platform, device):
+def verify_replay(platform, device, density_sampling="node"):
     """Compare both stencil orders with host replay on a small two-shot survey."""
     from pyfwi_acoustic import Source
 
@@ -114,6 +126,7 @@ def verify_replay(platform, device):
     def evaluate(engine, config):
         wave = engine(config, source, receivers, shape, chpr=6)
         data = wave.forward_modeling(model)["p"]
+        # Zero observations give a reproducible residual of -predicted pressure.
         gradient = wave.gradient({"p": -data})
         outer = wave.gradient_second_order({"p": -data}, gradient["vp"])
         return dict(
@@ -131,6 +144,7 @@ def verify_replay(platform, device):
             t=0.032,
             dh=20.0,
             sdo=order,
+            density_sampling=density_sampling,
             npml=8,
             pmlR=1e-6,
             platform=platform,
