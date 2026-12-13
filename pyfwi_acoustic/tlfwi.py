@@ -161,6 +161,7 @@ class TimeLapse:
         return m, rms
 
     def tl_lbfgs(self, x0, iter, freq, n_params, k_0, k_end):
+        self.optimizer_status = []
         x0 = np.array(x0, dtype=float, copy=True)
         offset = 2 * self.n_elements
         for vintage in (x0[:offset], x0[offset:]):
@@ -205,7 +206,7 @@ class TimeLapse:
                 for (lo, hi), sc in zip(bounds, scale)
             ]
             if iter:
-                coordinates, cost, _ = fmin_l_bfgs_b(
+                coordinates, cost, info = fmin_l_bfgs_b(
                     fun,
                     coordinates,
                     fun.derivative,
@@ -216,8 +217,39 @@ class TimeLapse:
                     maxiter=int(iter),
                     maxfun=15000,
                 )
+                self.optimizer_status.append(
+                    dict(
+                        block=block,
+                        frequency=freq,
+                        status={0: "converged", 1: "limit"}.get(
+                            info.get("warnflag"), "failed"
+                        ),
+                        iterations=info.get("nit"),
+                        evaluations=info.get("funcalls"),
+                        message=str(info.get("task", "")),
+                    )
+                )
             else:
                 cost = fun(coordinates)
+                self.optimizer_status.append(
+                    dict(
+                        block=block,
+                        frequency=freq,
+                        status="evaluation_only",
+                        iterations=0,
+                        evaluations=1,
+                    )
+                )
+            if not np.isfinite(cost) or not np.isfinite(fun(coordinates)):
+                coordinates = x0[active] / scale
+                cost = fun(coordinates)
+                if not np.isfinite(cost):
+                    raise FloatingPointError(
+                        "No feasible time-lapse objective evaluation"
+                    )
+                self.optimizer_status[-1].update(
+                    status="restored_feasible", evaluations=fun.evaluations
+                )
             x0[active] = coordinates * scale
             history.append(float(cost))
         return x0, history
