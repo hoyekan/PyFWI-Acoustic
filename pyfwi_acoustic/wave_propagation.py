@@ -11,6 +11,11 @@ from .fwi_tools import expand_model
 from . import acquisition as acq
 from .processing import prepare_residual
 from ._numerics import (
+    recording_samples,
+    density_sampling,
+    face_density,
+    face_transpose,
+    source_samples,
     STAGGERED_COEFFICIENTS,
     fold_padding,
     internal_time_step,
@@ -66,7 +71,8 @@ class WavePreparation:
 
         # Number of time steps (internal and external)
         # Number of stored time samples including t=0
-        self.nt_ext = int(np.floor(duration / dt_ext + 1e-9)) + 1
+        self.nt_ext = recording_samples(inpa["t"], inpa["dt"])
+        self.density_sampling = density_sampling(inpa)
         if self.nt_ext < 2:
             raise ValueError("t must be at least one recording interval dt.")
 
@@ -475,7 +481,7 @@ class WavePreparation:
         )
 
         # Gradient with respect to density (rho)
-        g_rho = np.zeros((self.tnz, self.tnx), dtype=np.float32)
+        g_rho = np.zeros_like(self.invrho)
         self.Grho_b = cl.Buffer(
             self.ctx, self.mf.READ_WRITE | self.mf.COPY_HOST_PTR, hostbuf=g_rho
         )
@@ -486,7 +492,7 @@ class WavePreparation:
             self.ctx, self.mf.READ_WRITE | self.mf.COPY_HOST_PTR, hostbuf=g_precond
         )
         self.g_rho_precond_b = cl.Buffer(
-            self.ctx, self.mf.READ_WRITE | self.mf.COPY_HOST_PTR, hostbuf=g_precond
+            self.ctx, self.mf.READ_WRITE | self.mf.COPY_HOST_PTR, hostbuf=g_rho
         )
 
         # Adjoint wavefields (pressure and particle velocities) -  Lambda
@@ -561,7 +567,9 @@ class WavePreparation:
         # accumulated as Grad_Rho(eta) + dt*rho^-2*(qv . grad mu_p) -- see
         # __backward_second_order / Grad_SecondOrder_A.
         self.Grho_SO_b = cl.Buffer(
-            self.ctx, self.mf.READ_WRITE | self.mf.COPY_HOST_PTR, hostbuf=v
+            self.ctx,
+            self.mf.READ_WRITE | self.mf.COPY_HOST_PTR,
+            hostbuf=np.zeros_like(self.invrho),
         )
 
         self.ap_next_b = cl.Buffer(self.ctx, self.mf.READ_WRITE, size=self.ap_b.size)
@@ -582,8 +590,10 @@ class WavePreparation:
             cl.enqueue_copy(self.queue, g_so, self.G_SO_b)
 
             # Read Density Momentum Gradient
-            g_rho_mom = np.zeros((self.tnz, self.tnx), dtype=np.float32)
+            g_rho_mom = np.zeros_like(self.invrho)
             cl.enqueue_copy(self.queue, g_rho_mom, self.Grho_SO_b)
+            if self.density_sampling == "face":
+                g_rho_mom = face_transpose(g_rho_mom)
 
             # Slice PML region
             # s_slice = (slice(self.npml, self.tnz - self.npml), slice(self.npml, self.tnx - self.npml))
@@ -594,18 +604,22 @@ class WavePreparation:
         # First-order gradients (kappa and rho)
         # --------------------------------------------------
         g_m = np.zeros((self.tnz, self.tnx), dtype=np.float32)
-        g_rho = np.zeros((self.tnz, self.tnx), dtype=np.float32)
+        g_rho = np.zeros_like(self.invrho)
         cl.enqueue_copy(self.queue, g_m, self.Gm_b)
         cl.enqueue_copy(self.queue, g_rho, self.Grho_b)
+        if self.density_sampling == "face":
+            g_rho = face_transpose(g_rho)
 
         # --------------------------------------------------
         # Read preconditioning buffers (energy balancing)
         # --------------------------------------------------
         if self.energy_balancing:
             g_m_precond = np.zeros((self.tnz, self.tnx), dtype=np.float32)
-            g_rho_precond = np.zeros((self.tnz, self.tnx), dtype=np.float32)
+            g_rho_precond = np.zeros_like(self.invrho)
             cl.enqueue_copy(self.queue, g_m_precond, self.g_m_precond_b)
             cl.enqueue_copy(self.queue, g_rho_precond, self.g_rho_precond_b)
+            if self.density_sampling == "face":
+                g_rho_precond = face_transpose(g_rho_precond)
         else:
             g_m_precond = np.ones((self.tnz, self.tnx), dtype=np.float32)
             g_rho_precond = np.ones((self.tnz, self.tnx), dtype=np.float32)
@@ -753,6 +767,7 @@ class WavePreparation:
         # at compile time for performance
         # --------------------------------------------------
         macro = f"""
+            #define FACE_DENSITY {int(self.density_sampling == "face")}
             #define Nz {int(self.tnz)}              // number of depth grid points
             #define Nx {int(self.tnx)}              // number of horizontal grid points
             #define Ns {int(self.ns)}               // number of sources
@@ -922,7 +937,10 @@ class WavePreparation:
         self.kappa = (self.rho * (self.vp**2)).astype(np.float32)
 
         # Compute inverse density
-        self.invrho = (1.0 / self.rho).astype(np.float32)
+        density = (
+            face_density(self.rho) if self.density_sampling == "face" else self.rho
+        )
+        self.invrho = (1.0 / density).astype(np.float32)
 
         # Transfer acoustic parameters to device memory
         self.invrho_b = cl.Buffer(
@@ -989,11 +1007,7 @@ class WavePropagator(WavePreparation):
         self._forward_generation = getattr(self, "_forward_generation", 0) + 1
         self.forward_show = show
         validate_source_sampling(self.src, float(self.dh), self.dt_ext)
-        samples = np.asarray([self.src(sample) for sample in range(self.nt_ext)])
-        if np.iscomplexobj(samples):
-            raise ValueError("Source samples must be real-valued.")
-        if samples.shape != (self.nt_ext,) or not np.isfinite(samples).all():
-            raise ValueError("Source samples must be finite scalars on the recording grid.")
+        samples = source_samples(self.src, self.nt_ext)
         with np.errstate(over="raise", invalid="raise"):
             self._forward_source = samples.astype(np.float32)
         self._forward_source.setflags(write=False)
@@ -1068,8 +1082,10 @@ class WavePropagator(WavePreparation):
             + self.vp[core].astype(float) ** 2 * fields["rho"]
         )
         buffers = []
-        for value in (delta_kappa, fields["rho"]):
+        for plane, value in enumerate((delta_kappa, fields["rho"])):
             expanded = expand_model(value, self.tnz, self.tnx, self.npml)
+            if plane == 1 and self.density_sampling == "face":
+                expanded = face_density(expanded)
             buffers.append(
                 cl.Buffer(
                     self.ctx,
@@ -1478,8 +1494,10 @@ class WavePropagator(WavePreparation):
         ``data_hessian`` applies the data-misfit Hessian to complete receiver
         traces, including filtering and gain. The default is identity (raw L2).
 
-        ``include_explicit=False`` requires zero residuals and treats the supplied
-        gradient as a compressibility-space Gauss-Newton weight. Physical vp/rho
+        ``include_explicit=False`` requires zero residuals. For a compressibility
+        direction w pass (dm/dvp)*w as ``g_conventional_vp`` since the method
+        divides by dm/dvp on both paths. For the full objective use only the
+        current raw gradient or its fixed binary free-cell mask. Physical vp/rho
         directions instead require ``born_modeling`` followed by ``gradient``.
         The returned dictionary contains both physical derivatives of Phi.
         """
@@ -1492,14 +1510,14 @@ class WavePropagator(WavePreparation):
             raise ValueError(
                 "Second-order derivatives require raw gradients: disable energy_balancing and g_smooth."
             )
-        if not include_explicit and np.any(np.asarray(res["p"])):
+        res = self._prepare_gather(res, -1.0)
+        if not include_explicit and np.any(res["p"]):
             raise ValueError(
                 "include_explicit=False is supported for zero-residual Gauss-Newton actions only."
             )
         if np.iscomplexobj(g_conventional_vp):
             raise ValueError("Gradient weights must be real-valued.")
 
-        res = self._prepare_gather(res, -1.0)
         self.adjoint_buffer_preparing()
         self.second_order_buffer_preparing()
         for field in ("mup", "muvx", "muvz"):
