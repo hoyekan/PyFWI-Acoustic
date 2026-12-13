@@ -3,7 +3,7 @@
 import numpy as np
 
 from ._inversion import FWI as BaseFWI
-from ._numerics import MemoizeJac
+from ._numerics import MemoizeJac, source_samples, validate_source_sampling
 from . import fwi_tools as tools
 
 
@@ -20,7 +20,7 @@ def linesearch(
     min_alpha=1e-12,
     args=(),
 ):
-    """Return an Armijo-decreasing step; reject invalid or exhausted trials."""
+    """Armijo step with min_alpha measured relative to the initial step."""
     x = np.asarray(xk, dtype=float)
     direction = np.asarray(pk, dtype=float)
     gradient = np.asarray(fprime(x, *args) if gk is None else gk)
@@ -35,16 +35,23 @@ def linesearch(
             / max(float(np.max(np.abs(direction))), 1e-30)
         )
     alpha = float(alpha0)
+    minimum = alpha * min_alpha
     for _ in range(f_max):
         trial = x + alpha * direction
+        if np.array_equal(trial, x):
+            break
         try:
             value = float(fun(trial, *args))
         except (ValueError, FloatingPointError):
             value = np.inf
-        if np.isfinite(value) and value <= initial + 1e-4 * alpha * slope:
+        if (
+            np.isfinite(value)
+            and value < initial
+            and value <= initial + 1e-4 * alpha * slope
+        ):
             return alpha, value, fprime(trial, *args)
         alpha *= 0.5
-        if alpha < min_alpha:
+        if alpha < minimum:
             break
     return 0.0, initial, gradient
 
@@ -92,8 +99,11 @@ class FWI(BaseFWI):
         """Apply J_model.T @ C_data @ J_model in physical model coordinates."""
         model = tools.vec2vel_dict(m_vec, self.nz, self.nx)
         core = self._core_slice()
+        validate_source_sampling(self.src, float(self.dh), self.dt_ext)
+        samples = source_samples(self.src, self.nt_ext).astype(np.float32)
         if (
             not getattr(self, "_has_forward", False)
+            or not np.array_equal(self._forward_source, samples)
             or not np.array_equal(self.vp[core], np.asarray(model["vp"], np.float32))
             or not np.array_equal(self.rho[core], np.asarray(model["rho"], np.float32))
         ):
@@ -139,18 +149,26 @@ class FWI(BaseFWI):
     def gauss_newton(self, m0, ITER, freq, n_params=2, k0=0, k_end=2):
         model = np.array(m0, dtype=float, copy=True)
         self._validate_initial_vector(model, k0, k_end)
+        if not hasattr(self, "optimizer_status"):
+            self.optimizer_status = []
         history = []
         for block in range(k0, k_end, n_params):
             start, end = block * self.n_elements, (block + n_params) * self.n_elements
             active = np.arange(start, end)
             before, after = model[:start].copy(), model[end:].copy()
             bounds = self._bounds(block, n_params)
+            steps = evaluations = 0
+            reason = "limit" if ITER else "evaluation_only"
             for _ in range(ITER):
                 # Fresh evaluation is essential: previous line-search trials may
                 # have left checkpoints at a different model.
                 cost, local_gradient = self.fprime_single(
                     model[start:end], before, after, freq
                 )
+                evaluations += 1
+                if not np.any(local_gradient):
+                    reason = "stationary"
+                    break
                 gradient = np.zeros_like(model)
                 gradient[start:end] = local_gradient
                 direction = self.truncated_cg(model, gradient, freq=freq, active=active)
@@ -169,9 +187,23 @@ class FWI(BaseFWI):
                     alpha0=1.0,
                 )
                 model[start:end] += alpha * direction[start:end]
+                evaluations += objective.evaluations
                 if alpha == 0:
+                    reason = "line_search_failed"
                     break
+                steps += 1
             if ITER == 0:
                 cost, _ = self.fprime_single(model[start:end], before, after, freq)
+                evaluations += 1
+            self.optimizer_status.append(
+                dict(
+                    method="gn",
+                    frequency=freq,
+                    block=block,
+                    status=reason,
+                    iterations=steps,
+                    evaluations=evaluations,
+                )
+            )
             history.append(float(cost))
         return model, history
