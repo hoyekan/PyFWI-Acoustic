@@ -15,8 +15,10 @@
 The public \texttt{WavePropagator} models pressure from positive, finite
 velocity and density arrays. Explicit physical receiver coordinates support
 surface, crosswell, and combined surveys. Recording uses meters and seconds;
-two-dimensional gathers have shape \texttt{(nt, nr*ns)} with each shot contiguous
-in the trace axis. Three-dimensional gathers have shape \texttt{(nt, nr, ns)}.
+two-dimensional gathers have shape \texttt{(nt\_ext, nr*ns)} with each shot contiguous
+along the trace axis. Three-dimensional gathers have shape
+\texttt{(nt\_ext, nr, ns)}. Here \texttt{nt\_ext} counts the recorded
+samples and \texttt{nt} counts internal time levels, both including time zero.
 
 \texttt{FWI}, exported from both \texttt{fwi.py} and
 \nolinkurl{fwi_second_order.py}, is one shared implementation with
