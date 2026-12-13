@@ -47,7 +47,8 @@ class FWI(WavePropagator):
             )
         super().__init__(inpa, src, rec_loc, model_shape, components, n_well_rec, chpr)
         self.objective_type = objective_type
-        self.CF = tools.CostFunction(cost_type)
+        self.CF = tools.CostFunction(cost_type, tau=inpa.get("exponential_tau", 6.5))
+        self.optimizer_status = []
         self.fn = 0.5 / self.dt_ext
         self.sd_scale = positive_scalar(inpa.get("sd", 1.0), "sd")
         self.grad_coeff = np.asarray(inpa.get("grad_coeff", [1.0, 1.0]), dtype=float)
@@ -114,6 +115,7 @@ class FWI(WavePropagator):
             raise ValueError(
                 "iter must provide a non-negative integer for each frequency band."
             )
+        self.optimizer_status = []
         histories = []
         for frequency, count in zip(frequencies, iterations):
             if frequency is not None and not 0 < frequency < self.fn:
@@ -179,7 +181,9 @@ class FWI(WavePropagator):
                 (lo is not None and value < lo) or (hi is not None and value > hi)
                 for value, (lo, hi) in zip(parameters, bounds)
             ):
-                raise ValueError("Initial model is outside the configured parameter bounds.")
+                raise ValueError(
+                    "Initial model is outside the configured parameter bounds."
+                )
 
     def _optimize(self, model, count, frequency, n_params, k0, kend, method):
         result = np.array(model, dtype=float, copy=True)
@@ -193,17 +197,45 @@ class FWI(WavePropagator):
             )
             physical_bounds = self._bounds(block, n_params)
 
+            evaluations = 0
+            best_cost, best_x = np.inf, None
+
             def objective(coordinates):
+                nonlocal evaluations, best_cost, best_x
+                evaluations += 1
                 physical = coordinates * scale
                 cost, gradient = self._bounded_objective(
                     physical, before, after, frequency, physical_bounds
                 )
+                if (
+                    np.isfinite(cost)
+                    and cost < best_cost
+                    and np.isfinite(gradient).all()
+                ):
+                    best_cost, best_x = cost, coordinates.copy()
                 return cost, gradient * scale
 
             cached = MemoizeJac(objective)
             coordinates = result[start:end] / scale
+
+            def report(reason, iterations, **details):
+                if not hasattr(self, "optimizer_status"):
+                    self.optimizer_status = []
+                self.optimizer_status.append(
+                    dict(
+                        method=method,
+                        frequency=frequency,
+                        block=block,
+                        status=reason,
+                        iterations=iterations,
+                        evaluations=evaluations,
+                        **details,
+                    )
+                )
+
             if count == 0:
                 history.append(float(cached(coordinates)))
+                report("evaluation_only", 0)
                 continue
             if method == "lbfgs":
                 bounds = physical_bounds
@@ -212,7 +244,7 @@ class FWI(WavePropagator):
                         (None if lo is None else lo / s, None if hi is None else hi / s)
                         for (lo, hi), s in zip(bounds, scale)
                     ]
-                coordinates, cost, _ = fmin_l_bfgs_b(
+                coordinates, cost, info = fmin_l_bfgs_b(
                     cached,
                     coordinates,
                     fprime=cached.derivative,
@@ -223,22 +255,42 @@ class FWI(WavePropagator):
                     maxiter=count,
                     maxfun=15000,
                 )
+                report(
+                    {0: "converged", 1: "limit"}.get(info.get("warnflag"), "failed"),
+                    info.get("nit"),
+                    message=str(info.get("task", "")),
+                )
             elif method == "cg":
-                coordinates, cost, _, _, _ = fmin_cg(
+                accepted = []
+                coordinates, cost, _, _, flag = fmin_cg(
                     cached,
                     coordinates,
                     fprime=cached.derivative,
                     gtol=1e-8,
                     maxiter=count,
+                    callback=lambda _: accepted.append(None),
                     full_output=True,
                     disp=False,
+                )
+                report(
+                    {
+                        0: "converged",
+                        1: "limit",
+                        2: "precision_loss",
+                        3: "nonfinite",
+                    }.get(flag, "failed"),
+                    len(accepted),
                 )
             else:
                 from .optimization import linesearch
 
+                reason = "limit"
+                steps = 0
                 for _ in range(count):
-                    cost, gradient = objective(coordinates)
-                    if np.linalg.norm(gradient) == 0:
+                    cost = cached(coordinates)
+                    gradient = cached.derivative(coordinates)
+                    if not np.any(gradient):
+                        reason = "stationary"
                         break
                     alpha, cost, _ = linesearch(
                         cached,
@@ -250,7 +302,36 @@ class FWI(WavePropagator):
                     )
                     coordinates -= alpha * gradient
                     if alpha == 0:
+                        reason = "line_search_failed"
                         break
+                    steps += 1
+                report(reason, steps)
+            # A failed SciPy search can report a rejected point (the coupled
+            # velocity/density bound is stricter than the box constraints).
+            if method in ("cg", "lbfgs"):
+                cost = cached(coordinates)
+                if not np.isfinite(cost):
+                    if best_x is None:
+                        raise FloatingPointError("No feasible objective evaluation")
+                    from .optimization import linesearch
+
+                    coordinates = best_x
+                    cost = cached(coordinates)
+                    gradient = cached.derivative(coordinates)
+                    alpha, cost, _ = linesearch(
+                        cached,
+                        cached.derivative,
+                        coordinates,
+                        -gradient,
+                        gradient,
+                        fval_old=cost,
+                    )
+                    coordinates = coordinates - alpha * gradient
+                    self.optimizer_status[-1].update(
+                        status="armijo_recovery" if alpha else "restored_feasible",
+                        recovery_steps=int(alpha > 0),
+                    )
+                self.optimizer_status[-1]["evaluations"] = evaluations
             result[start:end] = coordinates * scale
             history.append(float(cost))
         return result, history
@@ -282,7 +363,9 @@ class FWI(WavePropagator):
         )
         gradient = self.gradient(prepare_residual(residual, self.sd_scale))
         if self.objective_type == "second_order":
-            vp, rho = (np.asarray(model[k], dtype=float) for k in ("vp", "rho"))
+            # Use the same rounded physical fields as the forward and adjoint.
+            core = self._core_slice()
+            vp, rho = self.vp[core].astype(float), self.rho[core].astype(float)
             gm = gradient["vp"] / (-2 / (rho * vp**3))
             cost = 0.5 * float(np.sum(gm**2))
             gradient = self.gradient_second_order(
