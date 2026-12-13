@@ -5,8 +5,20 @@
 
 This specification connects the continuous derivations to the numerical engine.
 Continuous Lagrange multipliers and discrete state covectors have different
-normalizations. Density is sampled at the array indices of the staggered
-velocity updates; staggered-node density averaging is not performed.
+normalizations. The default setting \nolinkurl{density_sampling="node"}
+uses the pressure-node density at each velocity array index. This sampling
+introduces a first-order coefficient offset for smooth variable density.
+The \nolinkurl{density_sampling="face"} option uses
+$(A_x\rho)_{i,j}=(\rho_{i,j}+\rho_{i,j-1})/2$ and
+$(A_z\rho)_{i,j}=(\rho_{i,j}+\rho_{i-1,j})/2$ after edge extension.
+This midpoint approximation is second order for smooth coefficients.
+In all equations below, replace $\mathcal R$ by the block diagonal
+operators $1/(A_a\rho)$ for $a=x,z$. Replace each momentum contribution
+$\rho^{-2}\sum_a u_a w_a$ by
+$\sum_a A_a^\top[(A_a\rho)^{-2} u_a w_a]$ before folding the padding.
+The tangent uses $A_a\delta\rho$. Pressure and source terms retain nodal
+bulk modulus. The spatial stencil order alone does not establish global
+accuracy at interfaces or in damped cells.
 
 \subsection{Model coordinates, shot sums, and stationarity}
 For $N_m$ physical pixels, write $z=(m,\rho)$ and $\theta=(v_p,\rho)$, where
@@ -27,7 +39,14 @@ which differs from the sum of the individual shot-gradient norms. The code
 uses Euclidean sums over recorded samples and model pixels, without implicit
 $\Delta t$ or cell-area weights. Continuous $L^2$ densities require a consistent
 quadrature/Riesz map. The gradient norm changes under reparameterization.
+quadrature/Riesz map. The gradient norm changes under reparameterization.
 
+The Marmousi baseline freezes shallow velocities only in the update. Its
+full-grid norm includes the corresponding gradients. For a separate
+free-cell experiment, a fixed binary diagonal mask $W$ defines
+$\Phi_W=\|Wg\|^2/2$ with derivative $B_\theta^\top W^\top Wg$.
+Use $W^\top Wg$ in the auxiliary solves and $-2\kappa g(W^\top Wg)$
+in the explicit term. A projected gradient test is needed at box bounds.
 Define the Jacobian of the selected gradient by
 \[
  B_z=\frac{\partial g}{\partial z}
@@ -83,7 +102,8 @@ velocity divergences. On the active zero-halo grid $D=-G^\top$.
 $S_x,S_z,S_p$ are fixed diagonal damping matrices.
 
 Put $h=\Delta t_{\rm int}$, $L=\Delta t_{\rm rec}/h$, and
-$M=\lfloor T_{\rm requested}/\Delta t_{\rm rec}\rfloor$, so that
+$M=\lfloor T_{\rm requested}/\Delta t_{\rm rec}\rfloor$ after snapping
+ratios within input rounding precision of an integer to that integer, so that
 $N=ML=\texttt{nt}-1$ and the last recorded time is $M\Delta t_{\rm rec}$.
 There are $M+1$ recorded samples. For one shot, define the source quadrature
 \[
@@ -117,11 +137,13 @@ inside damped cells. Global second-order time accuracy cannot be inferred
 from the interior stencil, especially with sampled source kicks. These
 absorbing layers are sponges, not a perfectly matched or convolutional PML.
 The input \texttt{npml} sets the sponge thickness; disabling top damping does not impose
-a pressure-release free surface.
+a pressure-release free surface. The benchmark uses a sponge on every side.
+The attenuation setting is a design parameter. A measured reflection
+coefficient requires a separate propagation test.
 
 \subsection{Fixed CFL and damping-aware subdivision}
 The fixed \nolinkurl{max_velocity}, denoted $v_b$ (default $6000$ m/s), sets
-damping and the step bound throughout an inversion. With unaveraged density
+damping and the step bound throughout an inversion. With either density convention
 it must bound $\sqrt{\max(\rho v_p^2)/\min\rho}$, rather than only
 $\max(v_p)$. Trials outside this bound are rejected. Neither damping nor the
 source/recording grids change with the trial model.
@@ -175,7 +197,18 @@ two coupled equations. A real eigenvalue $\lambda=-r$, $r\ge1$, would require
 \]
 which the strict bound excludes. Undamped divergence-free velocity modes may
 remain neutral; the bound is not a claim of strict decay of every mode.
-No derivative of a trial-dependent maximum or subdivision is omitted.
+For an energy check, order the scaled state as $x=(\widehat v,\widehat p)$ and set
+\[
+ A=\tfrac12\begin{pmatrix}I+S_v&-Q\\-Q^\top&I+S_p\end{pmatrix},
+ \qquad E(x)=\tfrac12 x^\top A x .
+\]
+The strict norm bound makes $A$ positive definite by the Schur complement.
+Using midpoint averages of the scaled fields gives
+\[
+ E(x')-E(x)=-\bar v^\top(I-S_v)\bar v-\bar p^\top(I-S_p)\bar p\le0.
+\]
+This checks the fixed source-free step. Accuracy and boundary reflections
+require separate tests.
 
 \subsection{Discrete adjoint and complete physical gradients}
 Let $A$ be the source-free state step on $(p,v)$. The initial state is fixed,
@@ -277,6 +310,9 @@ It is part of the exact Hessian action, not an optional higher-order
 correction. Omitting it at nonzero residuals generally changes the derivative.
 The \nolinkurl{include_explicit=False} path therefore requires zero residuals
 and is intended for compressibility-space Gauss--Newton sensitivity plots.
+To request a compressibility direction $w$ via \nolinkurl{g_conventional_vp},
+supply $(\partial m/\partial v_p)w$. The explicit formula above presumes
+the raw current gradient, or its stated binary mask for $\Phi_W$.
 Physical velocity--density GN products are computed independently as
 $J_\theta^\top C_{dd}J_\theta v$, with
 $J_\theta=\partial d/\partial\theta$, using tangent and adjoint solves.
