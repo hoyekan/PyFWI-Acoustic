@@ -22,14 +22,54 @@ File-purpose tables are available for the [examples](example/README.md),
 
 ## Installation
 
-Python 3.8+ and an OpenCL runtime are required. Install an OpenCL driver for your GPU or a CPU OpenCL implementation such as PoCL. Then run the following commands.
+Use Python 3.8 or later. For modelling and inversion, install an OpenCL driver
+for your GPU or a CPU OpenCL runtime such as PoCL.
+
+### Using the package in your own notebook
+
+**Install once per Python environment.** In a terminal, activate the environment
+used by your Jupyter kernel. Run this command from the project root (the folder
+containing `pyproject.toml`).
 
 ```bash
-pip install -e .
-pip install -r requirements-dev.txt  # tests and documentation
+python -m pip install .
 ```
 
-Optional extras: `.[torch]` for PyTorch; `.[marmousi]` for downloading/parsing Marmousi; `.[matlab]` for MATLAB v7.3 files. Marmousi downloads use a user cache or an explicit `data_dir`; failures raise an error rather than substituting a different geological model.
+Alternatively, install directly in a notebook with
+`%pip install "/path/to/PyFWI-Acoustic"`. Replace the path with the project
+root on the machine running the kernel.
+
+**Import in each notebook.** Your notebook can live in any folder. Select the
+kernel for that environment, restart it if it was running during installation,
+and run this cell to check the import and see where Python found the package.
+
+```python
+import pyfwi_acoustic
+from pyfwi_acoustic import FWI, WavePropagator, Source
+
+print(pyfwi_acoustic.__file__)
+```
+
+You can now run the [minimal example](#minimal-example). Your own notebooks
+and scripts need no changes to `sys.path`. The setup cell and
+`_notebook_setup.py` are specific to the [supplied notebooks](example/README.md),
+which use the source code and input files in this project.
+
+### Development and optional dependencies
+
+If you plan to edit the package source, use an editable installation
+(`python -m pip install -e .`) in place of the standard installation.
+For tests and documentation, also install the development dependencies.
+
+```bash
+python -m pip install -r requirements-dev.txt
+```
+
+Optional extras include `.[torch]` for PyTorch, `.[marmousi]` for downloading
+and parsing Marmousi, and `.[matlab]` for MATLAB v7.3 files. For example,
+run `python -m pip install ".[marmousi]"` from the project root to include
+the Marmousi dependencies. Marmousi downloads use a user cache or an explicit
+`data_dir`. A failed download raises an error without substituting another model.
 
 Packaging settings live in `pyproject.toml`. Normal `pip install` and
 `python -m build` commands obtain the build backend automatically. Wheels contain
