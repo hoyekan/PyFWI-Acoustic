@@ -1,3 +1,11 @@
+// Face mode packs x and z planes contiguously. Each thread writes only its
+// own faces. The host transposes midpoint averaging before folding the halo.
+#if FACE_DENSITY
+#define Z_PLANE (Nx * Nz)
+#else
+#define Z_PLANE 0
+#endif
+
 /*
  * ==============================================================================================
  * ACOUSTIC WAVE EQUATION KERNELS
@@ -33,6 +41,10 @@ __kernel void MakeGradZero(__global float *Gm, __global float *Grho,
     Grho[center]   = 0.0f;
     Gm_p[center]   = 0.0f;
     Grho_p[center] = 0.0f;
+#if FACE_DENSITY
+    Grho[Z_PLANE + center] = 0.0f;
+    Grho_p[Z_PLANE + center] = 0.0f;
+#endif
 }
 
 __kernel void MakeGradZero_SO(__global float *G_SO, __global float *Grho_SO) {
@@ -43,6 +55,9 @@ __kernel void MakeGradZero_SO(__global float *G_SO, __global float *Grho_SO) {
 
     G_SO[center]    = 0.0f;
     Grho_SO[center] = 0.0f;
+#if FACE_DENSITY
+    Grho_SO[Z_PLANE + center] = 0.0f;
+#endif
 }
 
 // ======================================================================
@@ -102,10 +117,12 @@ __kernel void tangent_velocity(
     const int j = get_global_id(1) + sdo;
     if (i >= Nz-sdo || j >= Nx-sdo) return;
     float density_term = dt * invrho[center] * invrho[center] * drho[center];
+    float density_term_z = dt * invrho[Z_PLANE + center] * invrho[Z_PLANE + center]
+                           * drho[Z_PLANE + center];
     dvx[center] = exp(-dt*dxpml[center])*dvx[center]
                   - dt*invrho[center]*GX(dp) + density_term*GX(p);
     dvz[center] = exp(-dt*dzpml[center])*dvz[center]
-                  - dt*invrho[center]*GZ(dp) + density_term*GZ(p);
+                  - dt*invrho[Z_PLANE + center]*GZ(dp) + density_term_z*GZ(p);
 }
 
 __kernel void tangent_pressure(
@@ -168,7 +185,7 @@ __kernel void update_velz(int coeff, __global float *vz, __global float *p,
 
     // Update Vz with PML damping
     float damp = exp(-dt * dzpml[center]);
-    vz[center] = damp * vz[center] - (float)coeff * dt * invrho_b[center] * dpdz;
+    vz[center] = damp * vz[center] - (float)coeff * dt * invrho_b[Z_PLANE + center] * dpdz;
 }
 
 __kernel void update_pressure(int coeff, __global float *p,
@@ -283,7 +300,7 @@ __kernel void Adjoint_from_velocity_step(
     if (i >= Nz - sdo || j >= Nx - sdo) return;
 
     float qx_center = invrho_b[center] * Qvx[center];
-    float qz_center = invrho_b[center] * Qvz[center];
+    float qz_center = invrho_b[Z_PLANE + center] * Qvz[center];
 
     float GxT_qx, GzT_qz;
 
@@ -291,18 +308,18 @@ __kernel void Adjoint_from_velocity_step(
         GxT_qx = (c1 * (qx_center - invrho_b[right] * Qvx[right]) +
                   c2 * (invrho_b[left] * Qvx[left] - invrho_b[right2] * Qvx[right2])) / dx;
 
-        GzT_qz = (c1 * (qz_center - invrho_b[below] * Qvz[below]) +
-                  c2 * (invrho_b[above] * Qvz[above] - invrho_b[below2] * Qvz[below2])) / dz;
+        GzT_qz = (c1 * (qz_center - invrho_b[Z_PLANE + below] * Qvz[below]) +
+                  c2 * (invrho_b[Z_PLANE + above] * Qvz[above] - invrho_b[Z_PLANE + below2] * Qvz[below2])) / dz;
     #else
         GxT_qx = (c1 * (qx_center - invrho_b[right]  * Qvx[right]) +
                   c2 * (invrho_b[left]  * Qvx[left]  - invrho_b[right2] * Qvx[right2]) +
                   c3 * (invrho_b[left2] * Qvx[left2] - invrho_b[right3] * Qvx[right3]) +
                   c4 * (invrho_b[left3] * Qvx[left3] - invrho_b[right4] * Qvx[right4])) / dx;
 
-        GzT_qz = (c1 * (qz_center - invrho_b[below]  * Qvz[below]) +
-                  c2 * (invrho_b[above]  * Qvz[above]  - invrho_b[below2] * Qvz[below2]) +
-                  c3 * (invrho_b[above2] * Qvz[above2] - invrho_b[below3] * Qvz[below3]) +
-                  c4 * (invrho_b[above3] * Qvz[above3] - invrho_b[below4] * Qvz[below4])) / dz;
+        GzT_qz = (c1 * (qz_center - invrho_b[Z_PLANE + below]  * Qvz[below]) +
+                  c2 * (invrho_b[Z_PLANE + above]  * Qvz[above]  - invrho_b[Z_PLANE + below2] * Qvz[below2]) +
+                  c3 * (invrho_b[Z_PLANE + above2] * Qvz[above2] - invrho_b[Z_PLANE + below3] * Qvz[below3]) +
+                  c4 * (invrho_b[Z_PLANE + above3] * Qvz[above3] - invrho_b[Z_PLANE + below4] * Qvz[below4])) / dz;
     #endif
 
     float damp_x = exp(-dt * dxpml[center]);
@@ -379,11 +396,19 @@ __kernel void Grad_Rho(__global float *p,
 
     // Density. Velocity update: v^{t+1} += -dt*(1/rho)*grad(p^t),
     // d/drho = +dt*(1/rho^2)*grad(p^t), paired with lambda_v^{t+1}
+#if FACE_DENSITY
+    float bx = invrho_b[center], bz = invrho_b[Z_PLANE + center];
+    Grho[center] += dt * Avx[center] * dpdx * bx * bx;
+    Grho[Z_PLANE + center] += dt * Avz[center] * dpdz * bz * bz;
+    Grho_p[center] += dt * dpdx * dpdx;
+    Grho_p[Z_PLANE + center] += dt * dpdz * dpdz;
+#else
     Grho[center] += dt * ((Avx[center] * dpdx + Avz[center] * dpdz)
                           * invrho_b[center] * invrho_b[center]);
 
     // Preconditioner (if energy_balancing=True)
     Grho_p[center] += dt * (dpdx*dpdx + dpdz*dpdz);
+#endif
 }
 
 // ======================================================================
@@ -506,8 +531,14 @@ __kernel void Grad_SecondOrder_A(
 
     G_SO[center]    += dt * kappa_b[center] * kappa_b[center]
                           * ap_next[center] * div_w;
+#if FACE_DENSITY
+    float bx = invrho_b[center], bz = invrho_b[Z_PLANE + center];
+    Grho_SO[center] += dt * bx * bx * qvx[center] * dmupdx;
+    Grho_SO[Z_PLANE + center] += dt * bz * bz * qvz[center] * dmupdz;
+#else
     Grho_SO[center] += dt * invrho_b[center] * invrho_b[center]
                           * (qvx[center] * dmupdx + qvz[center] * dmupdz);
+#endif
 }
 
 // 3b. Second-Order Gradient, forward-chain terms:
