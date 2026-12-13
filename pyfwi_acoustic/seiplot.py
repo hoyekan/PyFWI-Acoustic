@@ -243,12 +243,12 @@ if __name__ == "__main__":
     # Test block
     # Mocking imports for standalone testing
     class MockModelGenerator:
-        def circle(self, v1, v2, center, rad):
-            arr = np.ones((100, 100)) * v1
+        def circle(self, background, inclusion, center, rad):
+            arr = np.ones((100, 100)) * background
             cy, cx = center
             y, x = np.ogrid[-cy : 100 - cy, -cx : 100 - cx]
             mask = x * x + y * y <= rad * rad
-            arr[mask] = v2
+            arr[mask] = inclusion
             return arr
 
     class MockDensity:
