@@ -6,6 +6,12 @@ import matplotlib.pyplot as plt
 import torch.nn.functional as F
 
 from . import fwi_tools as tools
+from ._numerics import (
+    density_sampling,
+    recording_samples,
+    source_samples,
+    validate_source_sampling,
+)
 
 
 class Fdm:
@@ -132,7 +138,6 @@ class WavePreparation:
             STAGGERED_COEFFICIENTS,
             internal_time_step,
             positive_scalar,
-            validate_source_sampling,
         )
 
         self.device = torch.device(device)
@@ -152,7 +157,8 @@ class WavePreparation:
         safety = positive_scalar(inpa.get("cfl_safety", 0.9), "cfl_safety")
         if safety > 1:
             raise ValueError("cfl_safety must not exceed 1.")
-        self.nt_ext = int(np.floor(self.t / self.dt_ext + 1e-9)) + 1
+        self.nt_ext = recording_samples(inpa["t"], inpa["dt"])
+        self.density_sampling = density_sampling(inpa)
         if self.nt_ext < 2:
             raise ValueError("Require t >= dt.")
         if len(model_shape) != 2 or any(int(n) != n or n <= order for n in model_shape):
@@ -167,6 +173,8 @@ class WavePreparation:
         self.tnz, self.tnx = self.nz + 2 * self.npml, self.nx + 2 * self.npml
         self.srcx, self.srcz = src.i + self.npml, src.j + self.npml
         self.ns = len(src.i)
+        if np.iscomplexobj(rec_loc):
+            raise ValueError("Receiver coordinates must be real-valued.")
         locations = np.asarray(rec_loc, dtype=float)
         if (
             locations.ndim != 2
@@ -239,6 +247,8 @@ class WavePropagator(WavePreparation, Fdm):
         Fdm.__init__(self, self.order)
 
     def forward_modeling(self, model0, show=False):
+        validate_source_sampling(self.src, self.dh, self.dt_ext)
+        wavelet = source_samples(self.src, self.nt_ext)
         tensor_input = any(torch.is_tensor(value) for value in model0.values())
         template = next(
             (value for value in model0.values() if torch.is_tensor(value)), None
@@ -251,7 +261,10 @@ class WavePropagator(WavePreparation, Fdm):
         for name in ("vp", "rho"):
             if name not in model0:
                 raise ValueError(f"Model must contain '{name}'.")
-            value = torch.as_tensor(model0[name], dtype=dtype, device=device)
+            raw = model0[name]
+            if torch.is_complex(raw) if torch.is_tensor(raw) else np.iscomplexobj(raw):
+                raise ValueError("Model must be real-valued.")
+            value = torch.as_tensor(raw, dtype=dtype, device=device)
             if (
                 value.shape != (self.nz, self.nx)
                 or not torch.isfinite(value).all()
@@ -267,7 +280,12 @@ class WavePropagator(WavePreparation, Fdm):
         effective_bound = torch.sqrt(torch.max(rho * vp**2) / torch.min(rho))
         if effective_bound.item() > self.max_velocity * (1 + 1e-7):
             raise ValueError("Model exceeds max_velocity, including density contrast.")
-        kappa, invrho = rho * vp**2, 1 / rho
+        kappa = rho * vp**2
+        if self.density_sampling == "face":
+            bx = 1 / (0.5 * rho + 0.5 * torch.cat((rho[:, :1], rho[:, :-1]), dim=1))
+            bz = 1 / (0.5 * rho + 0.5 * torch.cat((rho[:1], rho[:-1]), dim=0))
+        else:
+            bx = bz = 1 / rho
         dx = (
             torch.as_tensor(self.dx_pml, dtype=dtype, device=device) * self.max_velocity
         )
@@ -291,14 +309,14 @@ class WavePropagator(WavePreparation, Fdm):
                         p
                         + self.dt_ext
                         * kappa
-                        * float(self.src(step // self.dt_scale))
+                        * float(wavelet[step // self.dt_scale])
                         * source_mask
                     )
                     samples.append(p[self.rec_z, self.rec_x])
                 if step == self.nt - 1:
                     break
-                vx = dampx * vx - self.dt * invrho * self.dxm(p, self.dh)
-                vz = dampz * vz - self.dt * invrho * self.dzm(p, self.dh)
+                vx = dampx * vx - self.dt * bx * self.dxm(p, self.dh)
+                vz = dampz * vz - self.dt * bz * self.dzm(p, self.dh)
                 p = dampp * p - self.dt * kappa * (
                     self.dxp(vx, self.dh) + self.dzp(vz, self.dh)
                 )
