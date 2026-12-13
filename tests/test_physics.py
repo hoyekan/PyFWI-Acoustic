@@ -18,7 +18,12 @@ def reference_data(engine, vp, rho):
     vp = functional.pad(vp[None, None], (pad,) * 4, mode="replicate")[0, 0]
     rho = functional.pad(rho[None, None], (pad,) * 4, mode="replicate")[0, 0]
     kappa = rho * vp**2
-    invrho = 1 / rho
+    if engine.density_sampling == "face":
+        # Only interior stencils are active, so the rolled exterior never contributes.
+        bx = 2 / (rho + torch.roll(rho, 1, 1))
+        bz = 2 / (rho + torch.roll(rho, 1, 0))
+    else:
+        bx = bz = 1 / rho
     half = int(engine.sdo)
     coefficients = STAGGERED_COEFFICIENTS[2 * half]
 
@@ -64,8 +69,8 @@ def reference_data(engine, vp, rho):
                 )
                 samples.append(p.reshape(-1)[engine.receiver_indices.astype(np.int64)])
             if step < engine.nt - 1:
-                vx = dampx * vx - engine.dt * invrho * derivative(p, 1, False)
-                vz = dampz * vz - engine.dt * invrho * derivative(p, 0, False)
+                vx = dampx * vx - engine.dt * bx * derivative(p, 1, False)
+                vz = dampz * vz - engine.dt * bz * derivative(p, 0, False)
                 p = dampp * p - engine.dt * kappa * (
                     derivative(vx, 1, True) + derivative(vz, 0, True)
                 )
@@ -73,14 +78,15 @@ def reference_data(engine, vp, rho):
     return torch.cat(gathers, dim=1)
 
 
-@pytest.fixture(params=[4, 8])
+@pytest.fixture(params=[(4, "node"), (8, "node"), (4, "face"), (8, "face")])
 def experiment(request, opencl_config, record_property):
     inpa = dict(
         **opencl_config,
         dt=0.002,
         t=0.06,
         dh=10.0,
-        sdo=request.param,
+        sdo=request.param[0],
+        density_sampling=request.param[1],
         npml=5,
         max_velocity=2500.0,
         energy_balancing=False,
@@ -159,6 +165,7 @@ def test_strong_sponge_remains_stable(experiment, opencl_config):
         t=0.04,
         max_velocity=2500.0,
         sdo=int(template.sdo) * 2,
+        density_sampling=template.density_sampling,
         npml=6,
         pmlR=1e-50,
         pml_dir=2,
@@ -186,6 +193,7 @@ def test_complete_gradients_match_autograd(experiment, record_property):
     rho = torch.tensor(model["rho"], dtype=torch.float64, requires_grad=True)
     expected_data = reference_data(engine, vp, rho)
     data = engine.forward_modeling(model)["p"]
+
     def check(name, actual, expected, tolerance):
         error = float(relative_error(actual, expected))
         record_property(name + "_relative_error", error)
@@ -233,6 +241,7 @@ def test_joint_jacobian_and_gauss_newton(experiment, opencl_config):
         t=engine.t,
         dh=float(engine.dh),
         sdo=int(engine.sdo) * 2,
+        density_sampling=engine.density_sampling,
         npml=engine.npml,
         max_velocity=engine.max_velocity,
         sd=1.7,
@@ -270,6 +279,10 @@ def test_joint_jacobian_and_gauss_newton(experiment, opencl_config):
     product = fw.hessian_vector_product(tools.vel_dict2vec(model), vector, freq=40.0)
     assert relative_error(product, expected) < 5e-4
     assert np.dot(vector, product) >= 0
+    # Changing the source invalidates a cached Jacobian, even at the same model.
+    fw.src.w *= 2
+    doubled = fw.hessian_vector_product(tools.vel_dict2vec(model), vector, freq=40.0)
+    np.testing.assert_allclose(doubled, 4 * product, atol=0, rtol=5e-5)
 
 
 @pytest.mark.parametrize("objective", ["conventional", "second_order"])
@@ -285,6 +298,7 @@ def test_filtered_scaled_objectives(experiment, objective, opencl_config):
         t=engine.t,
         dh=float(engine.dh),
         sdo=int(engine.sdo) * 2,
+        density_sampling=engine.density_sampling,
         npml=engine.npml,
         max_velocity=engine.max_velocity,
         sd=1.7,
@@ -324,6 +338,7 @@ def test_torch_engine_and_reused_autograd_bridge(experiment):
         t=engine.t,
         dh=float(engine.dh),
         sdo=int(engine.sdo) * 2,
+        density_sampling=engine.density_sampling,
         npml=engine.npml,
         max_velocity=engine.max_velocity,
     )
@@ -367,6 +382,7 @@ def test_simultaneous_objective_and_gradient(experiment, opencl_config):
         t=engine.t,
         dh=float(engine.dh),
         sdo=int(engine.sdo) * 2,
+        density_sampling=engine.density_sampling,
         npml=engine.npml,
         max_velocity=engine.max_velocity,
         sd=1.3,
@@ -398,6 +414,7 @@ def test_checkpoint_density_and_unpadded_model(experiment, opencl_config):
         t=engine.t,
         dh=float(engine.dh),
         sdo=int(engine.sdo) * 2,
+        density_sampling=engine.density_sampling,
         npml=0,
         max_velocity=engine.max_velocity,
     )
@@ -429,6 +446,7 @@ def test_optimizers_decrease_their_objective(experiment, opencl_config):
         t=engine.t,
         dh=float(engine.dh),
         sdo=int(engine.sdo) * 2,
+        density_sampling=engine.density_sampling,
         npml=engine.npml,
         max_velocity=engine.max_velocity,
         cg_maxiter=3,
@@ -447,6 +465,8 @@ def test_optimizers_decrease_their_objective(experiment, opencl_config):
         cost, _ = fw.fprime(tools.vel_dict2vec(recovered), None)
         assert cost < initial
         assert history.shape == (1, 1)
+        status = fw.optimizer_status[-1]
+        assert status["iterations"] == 1 and status["evaluations"] >= 1
 
 
 def test_derivatives_retain_the_source_of_their_forward_run(experiment):
@@ -459,12 +479,16 @@ def test_derivatives_retain_the_source_of_their_forward_run(experiment):
     second = engine.gradient_second_order(residual, g_conventional_vp=gradient["vp"])
     engine.src.w *= -0.5
     repeated = engine.gradient(residual)
-    repeated_second = engine.gradient_second_order(residual, g_conventional_vp=gradient["vp"])
+    repeated_second = engine.gradient_second_order(
+        residual, g_conventional_vp=gradient["vp"]
+    )
     for name in ("vp", "rho"):
         np.testing.assert_array_equal(repeated[name], gradient[name])
         np.testing.assert_array_equal(repeated_second[name], second[name])
     np.testing.assert_array_equal(engine.born_modeling(direction)["p"], tangent)
-    np.testing.assert_allclose(engine.forward_modeling(model)["p"], -0.5 * data, rtol=2e-6)
+    np.testing.assert_allclose(
+        engine.forward_modeling(model)["p"], -0.5 * data, rtol=2e-6
+    )
 
 
 @pytest.mark.parametrize("stage", ["propagation", "formatting"])
@@ -490,7 +514,9 @@ def test_failed_forward_invalidates_all_derivatives(experiment, monkeypatch, sta
             {"p": np.ones_like(data)}, g_conventional_vp=np.ones_like(model["vp"])
         )
     with pytest.raises(ValueError, match="forward_modeling"):
-        engine.born_modeling({name: np.ones_like(value) for name, value in model.items()})
+        engine.born_modeling(
+            {name: np.ones_like(value) for name, value in model.items()}
+        )
 
 
 def test_reused_autograd_bridge_retains_each_forward_source(experiment):
@@ -511,7 +537,9 @@ def test_reused_autograd_bridge_retains_each_forward_source(experiment):
         (second, expected_second, 1.01),
     ):
         actual = torch.autograd.grad(0.5 * data.square().sum(), (vp, rho))
-        np.testing.assert_allclose(actual[0].numpy(), vp_scale * expected["vp"], rtol=3e-6)
+        np.testing.assert_allclose(
+            actual[0].numpy(), vp_scale * expected["vp"], rtol=3e-6
+        )
         np.testing.assert_allclose(actual[1].numpy(), expected["rho"], rtol=3e-6)
         np.testing.assert_array_equal(engine.src.w, current_wavelet)
 
@@ -555,7 +583,10 @@ def test_adjoint_residuals_follow_the_acquisition_axes(small_survey):
     wave.forward_modeling(dict(vp=np.full(shape, 1800.0), rho=np.full(shape, 1650.0)))
     traces = np.concatenate([data[:, :, 0], data[:, :, 1]], axis=1)
     weight = wave.gradient(traces)["vp"]
-    for gradient, args in ((wave.gradient, ()), (wave.gradient_second_order, (weight,))):
+    for gradient, args in (
+        (wave.gradient, ()),
+        (wave.gradient_second_order, (weight,)),
+    ):
         with pytest.raises(ValueError, match="shape"):
             gradient({"p": data.swapaxes(1, 2)}, *args)
         expected = gradient({"p": traces}, *args)
@@ -592,6 +623,7 @@ def test_all_time_lapse_strategies_return_changes(experiment, opencl_config):
         t=engine.t,
         dh=float(engine.dh),
         sdo=int(engine.sdo) * 2,
+        density_sampling=engine.density_sampling,
         npml=engine.npml,
         max_velocity=engine.max_velocity,
     )
@@ -614,3 +646,31 @@ def test_all_time_lapse_strategies_return_changes(experiment, opencl_config):
             np.testing.assert_array_equal(
                 result["dm"][name], np.zeros_like(model[name])
             )
+
+
+def test_masked_norm_and_zero_residual_action(small_survey):
+    torch = pytest.importorskip("torch")
+    _, config, src, rec, shape = small_survey
+    wave = WavePropagator(
+        dict(config, density_sampling="face"), src, rec, shape, chpr=12
+    )
+    vp = torch.full(shape, 1800.0, dtype=torch.float64, requires_grad=True)
+    rho = torch.full(shape, 1700.0, dtype=torch.float64, requires_grad=True)
+    ref = reference_data(wave, vp, rho)
+    data = wave.forward_modeling(
+        dict(vp=vp.detach().numpy(), rho=rho.detach().numpy())
+    )["p"]
+    cost = 0.5 * ref.square().sum()
+    grad = torch.autograd.grad(cost, vp, create_graph=True)[0]
+    gm = -0.5 * rho * vp**3 * grad
+    expected = torch.autograd.grad(0.5 * gm[5:].square().sum(), (vp, rho))
+    weight = wave.gradient(-data)["vp"]
+    weight[:5] = 0
+    actual = wave.gradient_second_order(-data, weight)
+    for key, value in zip(("vp", "rho"), expected):
+        assert relative_error(actual[key], value.detach().numpy()) < 2e-3
+    zeros = np.zeros_like(data)
+    a = wave.gradient_second_order(zeros, weight, include_explicit=False)
+    b = wave.gradient_second_order({"p": zeros}, weight, include_explicit=False)
+    np.testing.assert_array_equal(a["vp"], b["vp"])
+    assert np.any(a["vp"])
