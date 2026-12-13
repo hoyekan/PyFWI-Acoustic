@@ -774,40 +774,31 @@ def _acoustic_model_preparation(model, med_type):
     return model
 
 
-def dispersion_stability(vp, sdo, fn):
+def dispersion_stability(vp, sdo, fn, *, half_order=False, cfl_safety=0.9):
+    """Estimate grid spacing and a conservative undamped internal time step.
+
+    vp is a positive scalar or array, fn the highest frequency of interest.
+    sdo is the full order (4 or 8). Pass half_order=True for half orders
+    2 or 4. With either setting, sdo=2 selects order 4. The solver applies the
+    density contrast, damping and recording-grid restrictions separately.
     """
-    dispersion_stability returns the appropriate parameters for FD
-    that prevent unstability and dispersion
+    from ._numerics import positive_scalar
 
-    Parameters
-    ----------
-    vp : float
-        P-wave velocity
-    sdo : int
-        Spatial order of derivation
-    fn : float
-        Nyquist frequency
-
-    Returns
-    -------
-    dh : float
-        Spatial sampling rate
-    dt : float
-        Temporal sampling rate
-    """
-
-    sdo = int(sdo)
-    order = sdo if sdo in (4, 8) else 2 * sdo
+    if np.iscomplexobj(vp):
+        raise ValueError("Velocity must be real.")
+    velocity = np.asarray(vp, dtype=float)
+    if not velocity.size or not np.isfinite(velocity).all() or velocity.min() <= 0:
+        raise ValueError("Velocity must be finite and positive.")
+    fn = positive_scalar(fn, "fn")
+    safety = positive_scalar(cfl_safety, "cfl_safety")
+    if safety > 1:
+        raise ValueError("cfl_safety must not exceed 1.")
+    order = 2 * sdo if half_order or sdo == 2 else sdo
     if order not in (4, 8):
-        raise ValueError("sdo must be 2/4 (half) or 4/8 (full)")
-
-    # D = Fdm(order=sdo)
-    D = Fdm(order=order)
-
-    dh = vp.min() / (D.dh_n * fn)
-    dt = D.dt_computation(vp.max(), dh)
-
-    return dh, dt
+        raise ValueError("Specify order 4 or 8, or use half_order=True with 2 or 4.")
+    stencil = Fdm(order=int(order))
+    dh = float(velocity.min()) / (stencil.dh_n * fn)
+    return dh, safety * (1 - 1e-6) * stencil.dt_computation(float(velocity.max()), dh)
 
 
 def modeling_model(model, med_type):
@@ -1314,6 +1305,13 @@ def cost_seismic(
             predicted, observed = np.asarray(d_pre[k]), np.asarray(d_obs[k])
             if np.iscomplexobj(predicted) or np.iscomplexobj(observed):
                 raise ValueError("Pressure data must be real-valued.")
+            if (
+                predicted.ndim == observed.ndim == 3
+                and predicted.shape != observed.shape
+            ):
+                raise ValueError(
+                    "Pressure time, receiver and shot dimensions must match."
+                )
             if predicted.ndim == 3:
                 predicted = predicted.reshape((predicted.shape[0], -1), order="F")
             if observed.ndim == 3:
@@ -1359,9 +1357,11 @@ def cost_seismic(
             denominator = float(np.sum(predicted * predicted))
             if denominator > 1e-20:
                 sensitivity = float(np.sum(res[..., traces] * predicted))
-                weighted_residual[..., traces] += sensitivity * (
-                    observed - 2 * alpha_res[..., traces] * predicted
-                ) / denominator
+                weighted_residual[..., traces] += (
+                    sensitivity
+                    * (observed - 2 * alpha_res[..., traces] * predicted)
+                    / denominator
+                )
         res = weighted_residual
 
     adj_src_ndarray = adj_cost_preparation(
@@ -1389,39 +1389,63 @@ class CostFunction:
     # def __init__(self, cost_function_type="l2"):
     #     self.cost_function_method = "self." + cost_function_type
 
-    def __init__(self, cost_function_type="l2"):
+    def __init__(self, cost_function_type="l2", *, tau=6.5):
+        from ._numerics import positive_scalar
+
+        self.tau = positive_scalar(tau, "tau")
         if cost_function_type not in (
-            "l1", "l2", "l2_intensity", "exponential_cost", "l2_hilbert", "l2_envelope"
+            "l1",
+            "l2",
+            "l2_intensity",
+            "exponential_cost",
+            "l2_hilbert",
+            "l2_envelope",
         ):
             raise ValueError(f"Unknown cost function type: {cost_function_type}")
         self.cost_function_method = getattr(self, cost_function_type)
 
     def __call__(self, dest, dobs):
-        """
-        By calling a CostFunction object, the loss is calculated.
+        """Return loss and negative data gradient in the supplied layout.
 
-        Parameters
-        ----------
-        dest : dict
-            Estimated data
-        dobs : dict
-            Observed data
-
-        Returns
-        -------
-        err : scalar float
-            Error
-        adj_src : dict
-            A dictionary containing adjoint of the residuals
+        Dictionary components use time first. A bare 3-D array uses the
+        internal (component, time, trace) convention of cost_seismic.
         """
-        for data in (dest, dobs):
-            for values in data.values() if isinstance(data, dict) else (data,):
-                if np.iscomplexobj(values):
-                    raise ValueError("Pressure data must be real-valued.")
-                if not np.isfinite(values).all():
-                    raise ValueError("Pressure data must be finite.")
-        err, adj_src = self.cost_function_method(dest, dobs)
-        return err, adj_src
+        if isinstance(dest, dict) or isinstance(dobs, dict):
+            if (
+                not isinstance(dest, dict)
+                or not isinstance(dobs, dict)
+                or not dest
+                or set(dest) != set(dobs)
+            ):
+                raise ValueError("Predicted and observed components must match.")
+            total, adj = 0.0, {}
+            for key in dest:
+                a, b = np.asarray(dest[key]), np.asarray(dobs[key])
+                if a.shape != b.shape:
+                    raise ValueError("Predicted and observed shapes must match.")
+                if a.ndim == 3:
+                    cost, weight = self(
+                        a.reshape(a.shape[0], -1), b.reshape(b.shape[0], -1)
+                    )
+                    adj[key] = weight.reshape(a.shape)
+                else:
+                    cost, adj[key] = self(a, b)
+                total += cost
+            if not np.isfinite(total):
+                raise FloatingPointError("Non-finite total data cost.")
+            return total, adj
+        if np.iscomplexobj(dest) or np.iscomplexobj(dobs):
+            raise ValueError("Pressure data must be real-valued.")
+        a, b = np.asarray(dest, dtype=float), np.asarray(dobs, dtype=float)
+        if a.shape != b.shape:
+            raise ValueError("Predicted and observed shapes must match.")
+        if not np.isfinite(a).all() or not np.isfinite(b).all():
+            raise ValueError("Pressure data must be finite.")
+        with np.errstate(over="raise", invalid="raise"):
+            cost, adj = self.cost_function_method(a, b)
+        if not np.isfinite(cost) or not np.isfinite(adj).all():
+            raise FloatingPointError("Non-finite loss or adjoint. Check data scaling.")
+        return cost, adj
 
     @staticmethod
     def list2dict(x):
@@ -1478,15 +1502,15 @@ class CostFunction:
         <https://stats.stackexchange.com/questions/154879/a-list-of-cost-functions-used-in-neural-networks-alongside-applications>`_.
 
         """
-        # Use dobs - dest (same sign convention as l2) so adj_src = -dJ/d(dest) = +(2/tau)*res*rms
-        res = dobs - dest
-        l2 = res.reshape(-1).T @ res.reshape(-1)
-
-        tau = 6.5  # 6.5  #TODO make it based on the value of l2
-        rms = tau * np.exp(l2 / tau)
-        adj_src = 2 / tau * res * rms
-
-        return rms, adj_src
+        with np.errstate(over="raise", invalid="raise"):
+            res = np.asarray(dobs, dtype=float) - np.asarray(dest, dtype=float)
+            exponent = float(np.dot(res.ravel(), res.ravel())) / self.tau
+            if exponent >= np.log(np.finfo(float).max) - np.log(max(1.0, self.tau)):
+                raise FloatingPointError(
+                    "Exponential loss overflow. Rescale pressure or increase tau."
+                )
+            factor = np.exp(exponent)
+            return self.tau * factor, (2 * res) * factor
 
     def l2_hilbert(self, dest, dobs):
         """
