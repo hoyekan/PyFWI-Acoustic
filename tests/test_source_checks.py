@@ -1,6 +1,7 @@
 """Check automatic source discovery, references and validation-tool behavior."""
 
 import importlib.util
+import json
 import os
 from pathlib import Path
 import subprocess
@@ -77,8 +78,13 @@ def test_latex_graph_reports_unattached_fragment(tmp_path):
 def test_notebook_input_paths_and_embedded_examples(tmp_path):
     with pytest.raises(ValueError, match="missing.npy"):
         checks.notebook_inputs('np.load("missing.npy")', tmp_path)
+    with pytest.raises(ValueError, match="missing.npy"):
+        checks.notebook_inputs('np.load(HERE / "missing.npy")', tmp_path)
     (tmp_path / "known.bin").write_bytes(b"data")
     assert checks.notebook_inputs('np.fromfile("known.bin")', tmp_path) == {
+        tmp_path / "known.bin"
+    }
+    assert checks.notebook_inputs('np.fromfile(HERE / "known.bin")', tmp_path) == {
         tmp_path / "known.bin"
     }
     rst = ".. code-block:: python\n   :linenos:\n\n   value = 3\n"
@@ -87,6 +93,50 @@ def test_notebook_input_paths_and_embedded_examples(tmp_path):
     )
     tex = "\\begin{lstlisting}[language=Python]\nvalue = 4\n\\end{lstlisting}"
     assert list(checks.python_examples(Path("notes.tex"), tex)) == ["value = 4\n"]
+
+
+def test_example_notebooks_select_local_package(tmp_path):
+    examples = ROOT / "example"
+    setups = set()
+    for path in examples.glob("*.ipynb"):
+        cells = json.loads(path.read_text(encoding="utf-8"))["cells"]
+        first = next(c for c in cells if c["cell_type"] == "code")
+        setups.add("".join(first["source"]))
+    assert len(setups) == 1
+    setup = setups.pop()
+
+    # Simulate a second installation earlier on the kernel's search path.
+    other = tmp_path / "pyfwi_acoustic"
+    other.mkdir()
+    (other / "__init__.py").write_text("raise AssertionError('unexpected import')\n")
+    probe = f"""
+import sys
+from pathlib import Path
+start = Path.cwd()
+sys.path.insert(0, {str(tmp_path)!r})
+setup = {setup!r}
+exec(setup)
+paths = sys.path.copy()
+exec(setup)
+assert sys.path == paths and Path.cwd() == start
+assert HERE == Path({str(examples)!r})
+assert Path(pyfwi_acoustic.__file__).resolve() == HERE.parent / 'pyfwi_acoustic' / '__init__.py'
+"""
+    for directory in (ROOT, examples):
+        subprocess.run([sys.executable, "-B", "-c", probe], cwd=directory, check=True)
+
+
+@pytest.mark.parametrize(
+    "name", ["pyfwi_acoustic", "pyfwi_acoustic.fwi", "device_replay", "marmousi_benchmark"]
+)
+def test_notebook_setup_rejects_foreign_cached_module(name, tmp_path, monkeypatch):
+    foreign = SimpleNamespace(__file__=str(tmp_path / "unrelated.py"))
+    monkeypatch.setitem(sys.modules, name, foreign)
+    helper = ROOT / "example" / "_notebook_setup.py"
+    spec = importlib.util.spec_from_file_location("notebook_setup", helper)
+    with pytest.raises(RuntimeError, match="Restart the kernel"):
+        spec.loader.exec_module(importlib.util.module_from_spec(spec))
+    assert sys.modules[name] is foreign
 
 
 @pytest.mark.skipif(sys.platform != "win32", reason="Windows documentation entry point")
