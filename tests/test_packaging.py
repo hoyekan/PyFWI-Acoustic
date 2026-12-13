@@ -45,7 +45,12 @@ def extracted_wheel(tmp_path):
         # Compare every numerical source/asset, including optional modules,
         # without relying on a separately maintained list of package files.
         package = root / "pyfwi_acoustic"
+        assert not any(
+            ".ipynb_checkpoints" in Path(name).parts for name in bundle.namelist()
+        )
         for source in package.rglob("*"):
+            if ".ipynb_checkpoints" in source.relative_to(package).parts:
+                continue
             if source.is_file() and source.suffix in {
                 ".py",
                 ".cl",
