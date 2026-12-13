@@ -34,6 +34,10 @@ class Fwi(torch.autograd.Function):
     def forward(ctx, W, vp, rho):
         if vp.device != rho.device or vp.dtype != rho.dtype:
             raise ValueError("vp and rho must use the same device and dtype.")
+        if vp.dtype not in (torch.float32, torch.float64):
+            raise ValueError("vp and rho must use float32 or float64.")
+        if (vp.requires_grad or rho.requires_grad) and W.nchp < 2:
+            raise ValueError("Autograd requires chpr > 0 for checkpoint replay.")
         if W.g_smooth or W.energy_balancing:
             raise ValueError(
                 "Autograd requires raw gradients: disable g_smooth and energy_balancing."
