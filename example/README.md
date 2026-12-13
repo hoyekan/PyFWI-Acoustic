@@ -1,13 +1,39 @@
 # Example notebooks and inputs
 
+## Running the supplied notebooks
+
 Start Jupyter in the project root or `example/` and run the cells in order.
-The first code cell selects this project's `pyfwi_acoustic` package and sets
-`HERE` to the `example/` directory. Notebooks that save figures create
+The first code cell runs [`_notebook_setup.py`](_notebook_setup.py) to select
+this project's `pyfwi_acoustic` package and sets `HERE` to the `example/`
+directory so the notebooks can find their inputs. Run this cell once each
+time you start a kernel. **Run All** includes it automatically.
+
+Notebooks that save figures create
 `example/plots/` automatically. Rerunning a plot cell replaces the PNG with
 the same name in that folder.
 
-The kernel must have the dependencies installed. If it has already imported the package
-from another folder, restart the kernel and run all cells.
+The kernel must have the [required dependencies](../README.md#installation)
+installed. If it has already imported the package from another folder,
+restart the kernel and run all cells.
+
+## Writing your own notebook
+
+From the project root (the folder containing `pyproject.toml`), run
+`python -m pip install .` once in the Python environment used by your Jupyter
+kernel. You can then create a notebook in any folder, select that kernel
+and import the classes directly.
+
+```python
+from pyfwi_acoustic import FWI, WavePropagator, Source
+```
+
+You can skip the example setup cell, `_notebook_setup.py` and any changes to
+`sys.path`. If you reuse a cell that reads data from `HERE`, supply the path
+to your own input files. See the [installation guide](../README.md#using-the-package-in-your-own-notebook)
+for installation from Jupyter and a way to check the import, or try the
+[minimal modelling and inversion example](../README.md#minimal-example).
+
+## Files and inputs
 
 See the [Sphinx example guide](../docs/sub_doc/examples.rst) for the broader workflow and
 [the test guide](../tests/README.md) for independent verification.
