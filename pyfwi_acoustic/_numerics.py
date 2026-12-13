@@ -24,6 +24,59 @@ def positive_scalar(value, name):
     return value
 
 
+def recording_samples(t, dt):
+    """Include time zero. Snap only endpoints consistent with input roundoff."""
+    ratio = positive_scalar(t, "t") / positive_scalar(dt, "dt")
+    # Do not add a fixed fraction of a sample for genuinely partial intervals.
+    eps = max(
+        np.finfo(np.asarray(x).dtype).eps
+        if np.asarray(x).dtype.kind == "f"
+        else np.finfo(float).eps
+        for x in (t, dt)
+    )
+    nearest = round(ratio)
+    if abs(ratio - nearest) <= min(0.25, 2 * float(eps) * ratio):
+        ratio = nearest
+    return int(np.floor(ratio)) + 1
+
+
+def density_sampling(config):
+    mode = config.get("density_sampling", "node")
+    if mode not in ("node", "face"):
+        raise ValueError("density_sampling must be 'node' or 'face'.")
+    return mode
+
+
+def face_density(rho):
+    """Average extended nodal density to x and z faces at backward half steps."""
+    x = rho.copy()
+    z = rho.copy()
+    x[:, 1:] = 0.5 * rho[:, 1:] + 0.5 * rho[:, :-1]
+    z[1:] = 0.5 * rho[1:] + 0.5 * rho[:-1]
+    return np.stack((x, z))
+
+
+def face_transpose(planes):
+    """Return the exact nodal transpose before folding the replicated padding."""
+    x, z = np.asarray(planes, dtype=np.float64)
+    out = 0.5 * (x + z)
+    out[:, :-1] += 0.5 * x[:, 1:]
+    out[:, 0] += 0.5 * x[:, 0]
+    out[:-1] += 0.5 * z[1:]
+    out[0] += 0.5 * z[0]
+    return out
+
+
+def source_samples(src, count):
+    """Snapshot the source at the recording times, including both endpoints."""
+    samples = np.asarray([src(k) for k in range(count)])
+    if np.iscomplexobj(samples):
+        raise ValueError("Source samples must be real-valued.")
+    if samples.shape != (count,) or not np.isfinite(samples).all():
+        raise ValueError("Source samples must be finite scalars on the recording grid.")
+    return samples
+
+
 def validate_source_sampling(source, spacing, recording_dt):
     """Keep source grid indices and wavelet samples on the simulation grid."""
     for name, expected in (("dh", spacing), ("dt", recording_dt)):
@@ -92,7 +145,7 @@ def validate_model(model, shape, max_velocity=None):
         if not np.all(np.isfinite(field)) or np.any(field <= 0):
             raise ValueError(f"Model '{name}' must be finite and positive.")
         result[name] = np.ascontiguousarray(field)
-    # The existing staggered implementation samples buoyancy without averaging.
+    # Face averaging also preserves the lower bound on positive density.
     # This conservative bound also accounts for heterogeneous density contrasts.
     effective_bound = np.sqrt(
         np.max(result["rho"].astype(float) * result["vp"].astype(float) ** 2)
@@ -123,6 +176,7 @@ class MemoizeJac:
 
     def __init__(self, fun):
         self.fun = fun
+        self.evaluations = 0
         self.x = None
         self.args = None
         self.value = self.jac = None
@@ -136,6 +190,7 @@ class MemoizeJac:
         # A failed trial must never associate a new key with the previous result.
         trial_x = np.array(x, copy=True)
         trial_args = tuple(np.array(arg, copy=True) for arg in args)
+        self.evaluations += 1
         value, jac = self.fun(x, *args)
         self.x, self.args = trial_x, trial_args
         self.value, self.jac = value, jac
