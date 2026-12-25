@@ -179,3 +179,95 @@ def test_initial_model_shape_is_checked_before_flattening():
         time_lapse(
             wrong_shape, iter=0, freqs=[None], tl_method="sim", n_params=2, k_0=1, k_end=3
         )
+
+
+def test_l1_cost_preserves_float64_precision_on_small_residuals():
+    cost = tools.CostFunction("l1")
+    predicted = np.array([[1e-45, -2e-45]], dtype=np.float64)
+    observed = np.zeros_like(predicted)
+    rms, adj = cost(predicted, observed)
+    assert isinstance(rms, float)
+    np.testing.assert_allclose(rms, 3e-45, rtol=1e-12)
+    np.testing.assert_array_equal(adj, [[-1.0, 1.0]])
+
+
+def test_tl_fprime_single_block_prior_and_best_feasible_recovery(monkeypatch):
+    import pyfwi_acoustic.tlfwi as module
+
+    regularizer = tools.Regularization(3, 3, 1.0, 1.0)
+    prior_vp = np.arange(9.0).reshape(3, 3) + 1500.0
+    prior = {"mp": {"vp": prior_vp}, "lam": [0.2], "freqs": [None]}
+
+    class StubFWI:
+        nz = nx = 3
+        n_elements = 9
+        max_velocity = 6000.0
+        grad_coeff = np.ones(2)
+        d_obs = None
+        regularization = regularizer
+        tv_properties = tikhonov_properties = tikhonov0_properties = None
+        param_relation = {}
+        prior_model = prior
+
+        def _bounds(self, block, count):
+            return [(1.0, 6000.0)] * (count * self.n_elements)
+
+        def _validate_initial_vector(self, *args):
+            pass
+
+        def fprime_single(self, m0, m_1, m1, freq):
+            model = np.concatenate((m_1, m0, m1))
+            k0 = len(m_1) // self.n_elements
+            kend = (len(m_1) + len(m0)) // self.n_elements
+            return self.regularization.priori_regularization(
+                model, self.prior_model, k0, kend, freq
+            )
+
+    tl = object.__new__(TimeLapse)
+    tl.inv_obj = StubFWI()
+    tl.n_elements = 9
+    tl.gamma = np.array([0.1, 0.2])
+    tl.b_dobs = {"p": np.zeros((2, 1))}
+    tl.m_dobs = {"p": np.zeros((2, 1))}
+    base_vec = np.r_[prior_vp.ravel() + 5.0, np.full(9, 1800.0)]
+    tl.xrest = np.concatenate((base_vec, base_vec))
+
+    # Single-block vp-only evaluation must succeed with a 1-block prior_model.
+    cost, grad = tl.tl_fprime(np.r_[base_vec[:9], base_vec[:9]], None, 0, 1)
+    assert np.isfinite(cost) and grad.shape == (18,)
+
+    # If L-BFGS ends on an infeasible point, tl_lbfgs restores the best feasible trial.
+    better = np.r_[prior_vp.ravel() + 1.0, prior_vp.ravel() + 1.0]
+    infeasible = np.full(18, 9000.0)
+
+    def fake_lbfgs(fun, x0, fprime, **kwargs):
+        fun(x0)
+        fun(better)
+        return infeasible, fun(infeasible), {"warnflag": 2, "nit": 1, "funcalls": 3}
+
+    monkeypatch.setattr(module, "fmin_l_bfgs_b", fake_lbfgs)
+    tl.optimizer_status = []
+    recovered, _ = tl.tl_lbfgs(tl.xrest, 1, None, 1, 1, 2)
+    np.testing.assert_allclose(recovered[:9], better[:9])
+    np.testing.assert_allclose(recovered[18:27], better[9:])
+    assert tl.optimizer_status[-1]["status"] == "restored_feasible"
+    # Second frequency band appends instead of overwriting earlier status entries.
+    tl.tl_lbfgs(recovered, 0, 10.0, 1, 1, 2)
+    assert len(tl.optimizer_status) == 2
+
+
+def test_pcs2dv_gassmann_fluid_mixing_methods():
+    from pyfwi_acoustic import rock_physics as rp
+
+    pcs = {"phi": np.full((2, 2), 0.25), "cc": np.full((2, 2), 0.2), "sw": np.full((2, 2), 0.5)}
+    props = dict(
+        k_q=37e9, k_c=21e9, k_w=2.25e9, k_h=0.05e9,
+        mu_q=44e9, mu_c=7e9,
+        rho_q=2650.0, rho_c=2580.0, rho_w=1000.0, rho_h=150.0, cs=10.0,
+    )
+    default = rp.pcs2dv_gassmann(pcs, props, "vrh")
+    voigt = rp.pcs2dv_gassmann(pcs, props, "vrh", fluid_method="voigt")
+    reuss = rp.pcs2dv_gassmann(pcs, props, "vrh", fluid_method="reuss")
+    np.testing.assert_array_equal(default["vp"], voigt["vp"])
+    assert np.all(reuss["vp"] < voigt["vp"])
+    np.testing.assert_array_equal(reuss["vs"], voigt["vs"])
