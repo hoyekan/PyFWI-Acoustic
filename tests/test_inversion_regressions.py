@@ -271,3 +271,79 @@ def test_pcs2dv_gassmann_fluid_mixing_methods():
     np.testing.assert_array_equal(default["vp"], voigt["vp"])
     assert np.all(reuss["vp"] < voigt["vp"])
     np.testing.assert_array_equal(reuss["vs"], voigt["vs"])
+
+
+def test_priori_regularization_accepts_full_two_block_weights_for_single_block_passes():
+    regularizer = tools.Regularization(3, 3, 1.0, 1.0)
+    prior_vp = np.arange(9.0).reshape(3, 3) + 1500.0
+    prior_rho = np.arange(9.0).reshape(3, 3) + 1000.0
+    prior = {"mp": {"vp": prior_vp, "rho": prior_rho}, "lam": [0.3, 0.7], "freqs": [None]}
+    vector = np.r_[prior_vp.ravel() + 4.0, prior_rho.ravel() - 2.0]
+
+    cost_joint, grad_joint = regularizer.priori_regularization(vector, prior, 0, 2, None)
+    cost_vp, grad_vp = regularizer.priori_regularization(vector, prior, 0, 1, None)
+    cost_rho, grad_rho = regularizer.priori_regularization(vector, prior, 1, 2, None)
+
+    assert cost_vp == pytest.approx(cost_joint)
+    assert cost_rho == pytest.approx(cost_joint)
+    np.testing.assert_allclose(grad_vp, grad_joint[:9])
+    np.testing.assert_allclose(grad_rho, grad_joint[9:])
+
+
+def test_custom_param_functions_honor_bounds_and_reject_infeasible_trials(monkeypatch):
+    import pyfwi_acoustic._inversion as inv_mod
+
+    engine = object.__new__(NewtonFWI)
+    engine.n_elements = engine.nz = engine.nx = 1
+    engine._default_parameters = False
+    engine._param_names = ("phi", "cc", "sw")
+    engine.max_velocity = 5000.0
+    engine.grad_coeff = np.ones(3)
+    engine.parameter_bounds = {"phi": (0.05, 0.4), "cc": (0.0, 1.0), "sw": (0.0, 1.0)}
+    engine.dict2vec = tools.pcs_dict2vec
+    engine.vec2dict = tools.vec2pcs_dict
+    engine.param_functions_args = []
+
+    def pcs_to_dv(pcs, _args):
+        phi = np.asarray(pcs["phi"], dtype=float)
+        if np.any((phi <= 0) | (phi >= 0.5)):
+            raise ValueError("Invalid porosity")
+        return {"vp": 3000.0 * (1.0 - phi), "rho": np.full_like(phi, 2200.0)}
+
+    engine.model_to_dv = pcs_to_dv
+    engine.fprime_single = lambda p, b, a, f: (
+        0.5 * float(np.sum((p - 0.2) ** 2)),
+        p - 0.2,
+    )
+
+    bounds = engine._bounds(0, 3)
+    assert bounds == [(0.05, 0.4), (0.0, 1.0), (0.0, 1.0)]
+
+    # Infeasible trial outside model_to_dv domain returns (inf, 0) instead of crashing L-BFGS/CG.
+    bad_cost, bad_grad = engine._bounded_objective(
+        np.array([0.8, 0.2, 0.5]), np.empty(0), np.empty(0), None, None
+    )
+    assert np.isinf(bad_cost)
+    np.testing.assert_array_equal(bad_grad, np.zeros(3))
+
+    def fake_cg(fun, x0, fprime, **kwargs):
+        assert np.isinf(fun(np.array([0.9, 0.2, 0.5])))
+        return x0, fun(x0), 1, 1, 0
+
+    monkeypatch.setattr(inv_mod, "fmin_cg", fake_cg)
+    recovered, _ = engine.cg(np.array([0.25, 0.2, 0.5]), 1, None, n_params=3, k0=0, k_end=3)
+    np.testing.assert_allclose(recovered, [0.25, 0.2, 0.5])
+
+
+def test_zero_frequency_is_rejected_consistently_and_receiver_validation_precedes_spacing():
+    from pyfwi_acoustic.acquisition import Source
+    from pyfwi_acoustic.wave_propagation import WavePropagator
+
+    data = {"p": np.ones((8, 2))}
+    with pytest.raises(ValueError, match="highcut must be positive"):
+        tools.cost_seismic(data, data, tools.CostFunction("l2"), fn=100.0, freq=0.0)
+
+    src = Source(np.array([[20.0, 20.0]]), 10.0, 0.001)
+    inpa = dict(dt=0.001, t=0.01, dh=10.0, sdo=4, npml=4)
+    with pytest.raises(ValueError, match="Receiver coordinates must be finite"):
+        WavePropagator(inpa, src, [[20.0, 20.0], [float("inf"), 20.0]], (12, 12))
