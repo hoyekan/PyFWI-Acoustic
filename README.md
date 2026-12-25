@@ -156,7 +156,7 @@ Run the [example notebooks](example/README.md) from the project root or `example
 | --- | --- |
 | [PyFWI-Acoustic](https://github.com/hoyekan/PyFWI-Acoustic) | Main acoustic modelling and inversion framework |
 | [time-reversal-fwi](https://github.com/hoyekan/time-reversal-fwi)\* | Independent reconstruction of the scalar-wave paper experiment |
-| [time-reversal-pyacoustic](https://github.com/hoyekan/time-reversal-pyacoustic)\* | Standalone OpenCL time-reversal concept test with a frozen backend |
+| [time-reversal-pyacoustic](https://github.com/hoyekan/time-reversal-pyacoustic)\* | Standalone OpenCL time-reversal concept test |
 
 \* currently under development
 
