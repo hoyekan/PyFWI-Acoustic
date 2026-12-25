@@ -7,6 +7,10 @@ on:
   pull_request:
     branches: [main]
 
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 permissions:
   contents: read
 
@@ -16,23 +20,25 @@ env:
 
 jobs:
   test:
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, macos-15, windows-2025]
+        os: [ubuntu-24.04, windows-2025]
         python-version: ['3.10', '3.11', '3.12', '3.13', '3.14']
-        exclude:
-          # setup-python does not provide Python 3.10 for Apple Silicon.
-          - os: macos-15
-            python-version: '3.10'
         include:
-          - os: macos-15-intel
-            python-version: '3.10'
-          # These older interpreters have builds for Ubuntu 24.04.
+          # Older interpreters with prebuilt wheels on Ubuntu 24.04.
           - os: ubuntu-24.04
             python-version: '3.8'
           - os: ubuntu-24.04
             python-version: '3.9'
+          # Representative macOS coverage without saturating hosted arm64 runner queues.
+          - os: macos-15-intel
+            python-version: '3.10'
+          - os: macos-15
+            python-version: '3.12'
+          - os: macos-15
+            python-version: '3.14'
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7
@@ -67,6 +73,7 @@ jobs:
         if: runner.os != 'Linux'
         run: python -m pytest --strict-config --strict-markers -q -ra
   documentation:
+    timeout-minutes: 20
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v7
