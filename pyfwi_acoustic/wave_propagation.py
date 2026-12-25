@@ -885,7 +885,7 @@ class WavePreparation:
             fig, ax = plt.subplots(1, 1)
 
             # Plot background model (excluding PML)
-            self.__im0 = ax.imshow(
+            ax.imshow(
                 model[key][
                     self.npml : self.tnz - self.npml, self.npml : self.tnx - self.npml
                 ],
@@ -894,20 +894,17 @@ class WavePreparation:
             )
 
             # Overlay wavefield placeholder
-            self.__im0 = ax.imshow(show_purpose, alpha=0.65, cmap="seismic")
+            ax.imshow(show_purpose, alpha=0.65, cmap="seismic")
 
         elif plot_type == "Backward":
             # Two-axis plot for backward/adjoint propagation
             fig, ax = plt.subplots(1, 2)
 
             # Initialize placeholders for both panels
-            self.__im1 = ax[1].imshow(show_purpose)
-            self.__im0 = ax[0].imshow(show_purpose)
+            ax[1].imshow(show_purpose)
+            ax[0].imshow(show_purpose)
         else:
             raise ValueError(f"Unknown plot_type: {plot_type}")
-
-        # Store title handle for dynamic updates
-        self.__stitle = fig.suptitle("")
 
     def acoustic_buffers(self, model):
         """
@@ -1181,6 +1178,8 @@ class WavePropagator(WavePreparation):
             gather = np.empty((self.nt_ext, self.nr), dtype=np.float32)
             cl.enqueue_copy(self.queue, gather, self.seismogramid_p_b)
             output[:, :, shot] = gather
+        if self.seismo_shape == "3d":
+            return {"p": output}
         return {"p": output.reshape((self.nt_ext, self.nr * self.ns), order="F")}
 
     # def __injSrc(self, t, s):
