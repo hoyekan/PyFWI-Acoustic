@@ -39,7 +39,6 @@ which differs from the sum of the individual shot-gradient norms. The code
 uses Euclidean sums over recorded samples and model pixels, without implicit
 $\Delta t$ or cell-area weights. Continuous $L^2$ densities require a consistent
 quadrature/Riesz map. The gradient norm changes under reparameterization.
-quadrature/Riesz map. The gradient norm changes under reparameterization.
 
 The Marmousi baseline freezes shallow velocities only in the update. Its
 full-grid norm includes the corresponding gradients. For a separate
@@ -185,10 +184,10 @@ polynomial is
 $\lambda^2-(s_v+s_p-q^2)\lambda+s_vs_p$; at $\lambda=-1$ its boundary is
 $q^2=(1+s_v)(1+s_p)$. The chosen norm bound is conservative for the spatially
 varying matrices as well, rather than a mode-by-mode equality assumption.
-Indeed, for a nonreal eigenvalue $\lambda$ and eigenvector $(u,v)$ of this
+Indeed, for a nonreal eigenvalue $\lambda$ and eigenvector $(\widehat v,\widehat p)$ of this
 amplification matrix, inner products give
-$\|u\|^2=v^*S_vv$ and
-$|\lambda|^2\|v\|^2=u^*S_pu$, hence $|\lambda|\le1$.
+$\|\widehat p\|^2=\widehat v^*S_v\widehat v$ and
+$|\lambda|^2\|\widehat v\|^2=\widehat p^*S_p\widehat p$, hence $|\lambda|\le1$.
 A real eigenvalue greater than one is excluded by the opposite signs of the
 two coupled equations. A real eigenvalue $\lambda=-r$, $r\ge1$, would require
 \[

@@ -296,6 +296,24 @@ Therefore:
 &= -g(\mathbf{x})\,\partial_t p.
 \end{align}
 
+\subsection{Second-Order Adjoint Equations from Stationarity of $\mathcal{L}_\Phi$}
+
+Integrating the state and first-order adjoint terms of $\mathcal{L}_\Phi$ by parts in space and time yields the four stationarity conditions:
+\begin{itemize}
+  \item Setting $\delta_{\boldsymbol{\lambda}_v}\mathcal{L}_\Phi = 0$ and $\delta_{\lambda_p}\mathcal{L}_\Phi = 0$ (with free $\delta\boldsymbol{\lambda}_v(\cdot,0), \delta\lambda_p(\cdot,0)$ forcing initial conditions $\boldsymbol{\mu}_v(\cdot,0)=\mathbf{0}$, $\mu_p(\cdot,0)=0$) gives the forward-in-time $\mu$-system:
+  \begin{equation}
+  \rho\,\partial_t \boldsymbol{\mu}_v + \nabla \mu_p = 0,
+  \qquad
+  m\,\partial_t \mu_p + \nabla\cdot\boldsymbol{\mu}_v = g\,\partial_t p.
+  \end{equation}
+  \item Setting $\delta_{\mathbf{v}}\mathcal{L}_\Phi = 0$ and $\delta_p\mathcal{L}_\Phi = 0$ (with free $\delta\mathbf{v}(\cdot,T), \delta p(\cdot,T)$ forcing terminal conditions $\boldsymbol{\eta}_v(\cdot,T)=\mathbf{0}$, $\eta_p(\cdot,T)=0$, and noting $-\langle\mu_p, P^\top P\delta p\rangle = \langle -P^\top P\mu_p, \delta p\rangle$) gives the backward-in-time $\eta$-system:
+  \begin{equation}
+  \rho\,\partial_t \boldsymbol{\eta}_v + \nabla \eta_p = 0,
+  \qquad
+  m\,\partial_t \eta_p + \nabla\cdot\boldsymbol{\eta}_v = -g\,\partial_t \lambda_p + P^\top P\mu_p.
+  \end{equation}
+\end{itemize}
+
 %---------------------------------------------------------
 \section{Gradient of the New Objective Functional}
 
