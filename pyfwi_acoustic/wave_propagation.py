@@ -120,14 +120,30 @@ class WavePreparation:
         self.acq_type = int(inpa.get("acq_type", 1))
         self.energy_balancing = bool(inpa.get("energy_balancing", False))
 
+        # Receiver configuration (validate before deriving receiver spacing)
+        if np.iscomplexobj(rec_loc):
+            raise ValueError("Receiver coordinates must be real-valued.")
+        self.rec_loc = np.asarray(rec_loc, dtype=np.float64)
+        if (
+            self.rec_loc.ndim != 2
+            or self.rec_loc.shape[1] != 2
+            or len(self.rec_loc) == 0
+        ):
+            raise ValueError("rec_loc must be a nonempty (nr, 2) coordinate array.")
+        if not np.isfinite(self.rec_loc).all():
+            raise ValueError("Receiver coordinates must be finite.")
+        self.nr = int(self.rec_loc.shape[0])
+
         # Receiver spacing (physical distance)
         rec_dis = inpa.get("rec_dis", None)
         if rec_dis is None:
-            if rec_loc.shape[0] > 1:
-                rec_dis = float(np.linalg.norm(rec_loc[1] - rec_loc[0]))
+            if self.nr > 1:
+                rec_dis = float(np.linalg.norm(self.rec_loc[1] - self.rec_loc[0]))
             else:
                 rec_dis = float(inpa["dh"])
         rec_dis = float(rec_dis)
+        if not np.isfinite(rec_dis) or rec_dis < 0:
+            raise ValueError("rec_dis must be finite and non-negative.")
 
         # Receiver spacing in grid samples
         self.dxr = np.int32(round(rec_dis / float(self.dh)))
@@ -146,18 +162,6 @@ class WavePreparation:
 
         self.src = src
         self.ns = np.int32(src.i.size)
-
-        # Receiver configuration
-        self.rec_loc = np.asarray(rec_loc, dtype=np.float64)
-        if (
-            self.rec_loc.ndim != 2
-            or self.rec_loc.shape[1] != 2
-            or len(self.rec_loc) == 0
-        ):
-            raise ValueError("rec_loc must be a nonempty (nr, 2) coordinate array.")
-        if not np.isfinite(self.rec_loc).all():
-            raise ValueError("Receiver coordinates must be finite.")
-        self.nr = int(rec_loc.shape[0])
         self.n_well_rec = int(n_well_rec)
         self.n_surface_rec = (
             self.nr - 2 * n_well_rec
