@@ -161,7 +161,8 @@ class TimeLapse:
         return m, rms
 
     def tl_lbfgs(self, x0, iter, freq, n_params, k_0, k_end):
-        self.optimizer_status = []
+        if not hasattr(self, "optimizer_status"):
+            self.optimizer_status = []
         x0 = np.array(x0, dtype=float, copy=True)
         offset = 2 * self.n_elements
         for vintage in (x0[:offset], x0[offset:]):
@@ -181,7 +182,10 @@ class TimeLapse:
                 2,
             )
 
+            best_cost, best_x = np.inf, None
+
             def objective(coordinates):
+                nonlocal best_cost, best_x
                 trial = self.xrest.copy()
                 trial[active] = coordinates * scale
                 try:
@@ -196,7 +200,14 @@ class TimeLapse:
                 cost, gradient = self.tl_fprime(
                     coordinates * scale, freq, block, n_params
                 )
-                return cost, gradient * scale
+                scaled_grad = gradient * scale
+                if (
+                    np.isfinite(cost)
+                    and cost < best_cost
+                    and np.isfinite(scaled_grad).all()
+                ):
+                    best_cost, best_x = cost, coordinates.copy()
+                return cost, scaled_grad
 
             fun = MemoizeJac(objective)
             coordinates = x0[active] / scale
@@ -241,7 +252,7 @@ class TimeLapse:
                     )
                 )
             if not np.isfinite(cost) or not np.isfinite(fun(coordinates)):
-                coordinates = x0[active] / scale
+                coordinates = best_x if best_x is not None else x0[active] / scale
                 cost = fun(coordinates)
                 if not np.isfinite(cost):
                     raise FloatingPointError(
@@ -262,7 +273,6 @@ class TimeLapse:
         half = n_params * self.n_elements
         model[start:end] = x[:half]
         model[offset + start : offset + end] = x[half:]
-        empty = np.empty(0)
         costs, gradients = [], []
         previous_data = self.inv_obj.d_obs
         try:
@@ -271,9 +281,11 @@ class TimeLapse:
                 (model[offset:], self.m_dobs),
             ):
                 self.inv_obj.d_obs = observed
-                cost, gradient = self.inv_obj.fprime_single(vector, empty, empty, freq)
+                cost, gradient = self.inv_obj.fprime_single(
+                    vector[start:end], vector[:start], vector[end:], freq
+                )
                 costs.append(cost)
-                gradients.append(gradient[start:end])
+                gradients.append(gradient)
         finally:
             self.inv_obj.d_obs = previous_data
         difference = model[offset:] - model[:offset]
@@ -290,6 +302,7 @@ class TimeLapse:
         rms2 = []
         tic = timeit.default_timer()
         hist = {}
+        self.optimizer_status = []
 
         if data_to_invert is not None:
             self.inv_obj.d_obs = data_to_invert  # Assign to inv_obj
