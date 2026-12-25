@@ -478,6 +478,8 @@ class Regularization:
             return 0.0, np.zeros((kend - k0) * ln, dtype=np.float64)
 
         full_m0 = np.asarray(m0, dtype=np.float64).reshape(-1)
+        if full_m0.size % ln != 0:
+            raise ValueError("Input vector length is not a multiple of n_elements.")
         if full_m0.size < kend * ln:
             raise ValueError("m0 is too short for the requested parameter range.")
 
@@ -485,22 +487,45 @@ class Regularization:
         if freq not in np.array(desired_freq).reshape(-1):
             return 0.0, np.zeros((kend - k0) * ln, dtype=np.float64)
 
-        lam = self._block_weights(regularization_dict["lam"], kend - k0)
-
+        total_blocks = full_m0.size // ln
+        active_blocks = kend - k0
         mp_dict = regularization_dict["mp"]
         mp_keys = [key for key in ("vp", "rho") if key in mp_dict]
         if len(mp_keys) != len(mp_dict):
             mp_keys = list(mp_dict)
-        if len(mp_keys) < kend:
-            raise ValueError(
-                "regularization_dict['mp'] does not contain enough parameter blocks."
-            )
+
+        raw_lam = np.asarray(regularization_dict["lam"], dtype=float)
+        if raw_lam.ndim == 0 or raw_lam.shape == (total_blocks,):
+            full_lam = self._block_weights(raw_lam, total_blocks)
+            eval_blocks = range(min(total_blocks, len(mp_keys)))
+            if len(mp_keys) < kend and any(
+                full_lam[i] != 0 for i in range(len(mp_keys), total_blocks)
+            ):
+                raise ValueError(
+                    "regularization_dict['mp'] does not contain enough parameter blocks."
+                )
+        elif raw_lam.shape == (len(mp_keys),) and len(mp_keys) >= kend:
+            full_lam = np.zeros(total_blocks, dtype=float)
+            full_lam[: len(mp_keys)] = self._block_weights(raw_lam, len(mp_keys))
+            eval_blocks = range(len(mp_keys))
+        elif raw_lam.shape == (active_blocks,):
+            if len(mp_keys) < kend:
+                raise ValueError(
+                    "regularization_dict['mp'] does not contain enough parameter blocks."
+                )
+            full_lam = np.zeros(total_blocks, dtype=float)
+            full_lam[k0:kend] = self._block_weights(raw_lam, active_blocks)
+            eval_blocks = range(k0, kend)
+        else:
+            # Delegate invalid shapes or negative/non-finite weights to _block_weights.
+            self._block_weights(raw_lam, total_blocks)
 
         rms = 0.0
-        grad = np.zeros((kend - k0) * ln, dtype=np.float64)
+        full_grad = np.zeros(total_blocks * ln, dtype=np.float64)
 
-        for local_i, global_i in enumerate(range(k0, kend)):
-            if lam[local_i] == 0:
+        for global_i in eval_blocks:
+            weight = float(full_lam[global_i])
+            if weight == 0.0:
                 continue
             block_mp = np.asarray(mp_dict[mp_keys[global_i]], dtype=np.float64).reshape(
                 -1
@@ -518,10 +543,10 @@ class Regularization:
             w = 1.0 / var_mp
             diff = block_m0 - block_mp
 
-            rms += float(lam[local_i]) * 0.5 * w * float(np.dot(diff, diff))
-            grad[local_i * ln : (local_i + 1) * ln] = float(lam[local_i]) * w * diff
+            rms += weight * 0.5 * w * float(np.dot(diff, diff))
+            full_grad[global_i * ln : (global_i + 1) * ln] = weight * w * diff
 
-        return rms, grad
+        return rms, full_grad[k0 * ln : kend * ln]
 
 
 class Fdm(object):
@@ -1156,7 +1181,7 @@ def cost_preparation(dpre, dobs, fn, freq=None, order=None, axis=None, params_oh
     x_pre = copy.deepcopy(dpre)
     x_obs = copy.deepcopy(dobs)
 
-    if freq:
+    if freq is not None:
         x_obs = lowpass(x_obs, freq, fn, order=order, axis=axis)
         x_pre = lowpass(x_pre, freq, fn, order=order, axis=axis)
 
@@ -1219,13 +1244,13 @@ def adj_lowpass(x, highcut, fn, order, axis=1):
     return lowpass(x, highcut, fn, order=order, axis=axis)
 
 
-def adj_cost_preparation(res, fn, freq=False, order=None, axis=None, params_oh=None):
+def adj_cost_preparation(res, fn, freq=None, order=None, axis=None, params_oh=None):
     x_res = np.copy(res)
 
     if params_oh is not None:
         x_res = params_oh * x_res
 
-    if freq:
+    if freq is not None:
         x_res = adj_lowpass(x_res, freq, fn, order=order, axis=axis)
 
     return x_res
@@ -1617,7 +1642,7 @@ class CostFunction:
 
         fdomain_b = np.abs(np.fft.fftshift(np.fft.fft(case_b)))
 
-        f_idx = np.linspace(-1 / 2 / dt, 1 / 2 / dt, fdomain_b.size)
+        f_idx = np.fft.fftshift(np.fft.fftfreq(fdomain_b.size, d=dt))
         fig, ax = plt.subplots()
         ax.plot(f_idx, (fdomain_a / fdomain_a.max()) ** 2, label=case_a_label)
         ax.set_xlabel("Frequency (Hz)")
