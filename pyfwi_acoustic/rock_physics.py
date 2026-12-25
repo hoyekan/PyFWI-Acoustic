@@ -496,8 +496,13 @@ def pcs2dv_vrh(pcs_model, rock_properties):
     return dv_model
 
 
-def pcs2dv_gassmann(pcs_model, rock_properties, method):
-    """Porosity/Clay/Sat -> Vp/Vs/Rho using Gassmann's relations."""
+def pcs2dv_gassmann(pcs_model, rock_properties, method, fluid_method="voigt"):
+    """Porosity/Clay/Sat -> Vp/Vs/Rho using Gassmann's relations.
+
+    ``fluid_method`` controls effective fluid bulk-modulus mixing:
+    ``"voigt"`` (default, patchy saturation, preserved for PyFWI compatibility)
+    or ``"reuss"`` (Wood's law for uniform fluid mixing).
+    """
     phi, cc, sw = _pcs_fractions(pcs_model)
 
     k_q = rock_properties["k_q"]
@@ -516,7 +521,7 @@ def pcs2dv_gassmann(pcs_model, rock_properties, method):
 
     # Fluid properties
     rho_f = weighted_average(rho_w, rho_h, sw)
-    k_f = weighted_average(k_w, k_h, sw)
+    k_f = vrh(k_w, k_h, sw, method=fluid_method)
 
     # Solid properties (Frame)
     k_s = vrh(k_c, k_q, cc, method)
