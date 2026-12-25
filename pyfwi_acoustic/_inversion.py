@@ -76,14 +76,24 @@ class FWI(WavePropagator):
             self.model_to_dv = lambda model, args: model
             self.grad_from_dv = lambda gradient, args, model: gradient
             self.param_functions_args = []
+            self._param_names = ("vp", "rho")
         else:
             for name in ("dict2vec", "vec2dict", "model_to_dv", "grad_from_dv"):
                 setattr(self, name, param_functions[name])
             self.param_functions_args = param_functions.get("args", [])
+            self._param_names = tuple(param_functions.get("names", ()))
 
     def __call__(self, m0, method, iter, freqs, n_params=1, k_0=1, k_end=2):
         if self._default_parameters:
             validate_model(m0, (self.nz, self.nx), self.max_velocity)
+        else:
+            if isinstance(m0, dict) and not getattr(self, "_param_names", ()):
+                self._param_names = tuple(m0.keys())
+            validate_model(
+                self.model_to_dv(m0, self.param_functions_args),
+                (self.nz, self.nx),
+                self.max_velocity,
+            )
         model = self.dict2vec(m0)
         blocks = model.size // self.n_elements
         if (
@@ -136,15 +146,30 @@ class FWI(WavePropagator):
         )
 
     def _bounds(self, block, n_params):
-        if not self._default_parameters:
+        if self._default_parameters:
+            names = ("vp", "rho")
+            defaults = {"vp": (1.0, self.max_velocity), "rho": (1e-6, None)}
+            return [
+                self.parameter_bounds.get(names[k], defaults[names[k]])
+                for k in range(block, block + n_params)
+                for _ in range(self.n_elements)
+            ]
+        if not self.parameter_bounds:
             return None
-        names = ("vp", "rho")
-        defaults = {"vp": (1.0, self.max_velocity), "rho": (1e-6, None)}
-        return [
-            self.parameter_bounds.get(names[k], defaults[names[k]])
-            for k in range(block, block + n_params)
-            for _ in range(self.n_elements)
-        ]
+        names = getattr(self, "_param_names", ())
+        result = []
+        for k in range(block, block + n_params):
+            bound = None
+            if k < len(names) and names[k] in self.parameter_bounds:
+                bound = self.parameter_bounds[names[k]]
+            elif k in self.parameter_bounds:
+                bound = self.parameter_bounds[k]
+            if bound is None:
+                bound = (None, None)
+            result.extend([bound] * self.n_elements)
+        if all(lo is None and hi is None for lo, hi in result):
+            return None
+        return result
 
     def _bounded_objective(self, parameters, before, after, frequency, bounds):
         """Reject trial parameters outside configured or simulation bounds."""
@@ -153,27 +178,34 @@ class FWI(WavePropagator):
             for value, (lo, hi) in zip(parameters, bounds)
         ):
             return np.inf, np.zeros_like(parameters)
-        if self._default_parameters:
-            try:
-                validate_model(
-                    self.vec2dict(
-                        np.concatenate((before, parameters, after)), self.nz, self.nx
-                    ),
-                    (self.nz, self.nx),
-                    self.max_velocity,
-                )
-            except ValueError:
-                return np.inf, np.zeros_like(parameters)
-        return self.fprime_single(parameters, before, after, frequency)
+        full_vector = np.concatenate((before, parameters, after))
+        try:
+            candidate = self.vec2dict(full_vector, self.nz, self.nx)
+            dv_model = (
+                candidate
+                if self._default_parameters
+                else self.model_to_dv(candidate, self.param_functions_args)
+            )
+            validate_model(dv_model, (self.nz, self.nx), self.max_velocity)
+        except (ValueError, FloatingPointError):
+            return np.inf, np.zeros_like(parameters)
+        try:
+            return self.fprime_single(parameters, before, after, frequency)
+        except (ValueError, FloatingPointError):
+            return np.inf, np.zeros_like(parameters)
 
     def _validate_initial_vector(self, model, k0, kend):
         """Require a feasible initial model instead of silently projecting it."""
-        if self._default_parameters:
-            validate_model(
-                self.vec2dict(model, self.nz, self.nx),
-                (self.nz, self.nx),
-                self.max_velocity,
-            )
+        candidate = self.vec2dict(model, self.nz, self.nx)
+        if not self._default_parameters and not getattr(self, "_param_names", ()):
+            if isinstance(candidate, dict):
+                self._param_names = tuple(candidate.keys())
+        dv_model = (
+            candidate
+            if self._default_parameters
+            else self.model_to_dv(candidate, self.param_functions_args)
+        )
+        validate_model(dv_model, (self.nz, self.nx), self.max_velocity)
         for block in range(k0, kend):
             parameters = model[block * self.n_elements : (block + 1) * self.n_elements]
             bounds = self._bounds(block, 1)
