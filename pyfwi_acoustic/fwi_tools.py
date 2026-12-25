@@ -1457,11 +1457,11 @@ class CostFunction:
         return x_dict
 
     def l1(self, dest, dobs):
-        # Match the L2 convention: dobs - dest
-        res = np.float32(dobs - dest)
+        # Match the L2 convention: dobs - dest (computed in float64 to avoid underflow/overflow).
+        res = np.asarray(dobs, dtype=np.float64) - np.asarray(dest, dtype=np.float64)
 
         # L1 RMS is the sum of absolute differences
-        rms = np.sum(np.abs(res))
+        rms = float(np.sum(np.abs(res)))
 
         # The Adjoint Source for L1 is the sign of the residual
         adj_src = np.sign(res)
